@@ -291,6 +291,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             "uptime_seconds": (Utc::now() - state.started_at).num_seconds(),
             "endpoint": state.config.proxmox.endpoint.clone(),
             "protected": state.config.server.api_token.is_some(),
+            "proxmox": state.backend.is_available(),
         },
         "cluster": {
             "name": cluster.name.clone().unwrap_or_else(|| "standalone".to_string()),
