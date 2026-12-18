@@ -315,18 +315,7 @@ fn demo_widget_value(label: &str, index: usize) -> String {
 /// Background task probing every service and refreshing its widgets.
 pub fn spawn_monitor(state: AppState) {
     tokio::spawn(async move {
-        let client = match reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
-            .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(30))
-            .build()
-        {
-            Ok(client) => client,
-            Err(e) => {
-                tracing::error!("cannot build check client: {e}");
-                return;
-            }
-        };
+        let client = state.http.clone();
 
         let demo = state.backend.is_demo();
         let mut ticker = tokio::time::interval(Duration::from_secs(3));
