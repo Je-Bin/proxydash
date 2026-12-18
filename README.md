@@ -108,6 +108,41 @@ qui heberge le dashboard et demarrer ou arreter vos VM depuis l'interface.
 
 ### Migration depuis Dashy
 
+Si vous avez deja Dashy, convertissez sa configuration en une commande :
+
+~~~bash
+proxydash --import-dashy /chemin/vers/dashy/config.yaml -o proxydash.toml
+~~~
+
+L'import reprend les noms, les liens, les emojis, les descriptions, les tags et les categories,
+et transforme les widgets `ping` en sondes HTTP. Les icones stockees comme des images URL deviennent
+un monogramme, les emojis sont conserves.
+
+Exemple d'entree Dashy :
+
+~~~yaml
+apps:
+  - name: Sonarr
+    icon: 📺
+    href: http://sonarr.lan:8989
+    status: true
+    tags: media
+~~~
+
+devient :
+
+~~~toml
+[[services]]
+name = "Sonarr"
+url = "http://sonarr.lan:8989"
+icon = "📺"
+group = "Applications"
+tags = ["media"]
+check = "http"
+target = "http://sonarr.lan:8989"
+interval_seconds = 60
+~~~
+
 Dashy lit un YAML, Proxydash un TOML. L'entree Dashy :
 
 ~~~yaml
