@@ -38,6 +38,14 @@ fn default_check_timeout() -> u64 {
     5000
 }
 
+fn default_widget_interval() -> u64 {
+    120
+}
+
+fn default_group() -> String {
+    "Applications".to_string()
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
     #[serde(default)]
@@ -46,6 +54,10 @@ pub struct Config {
     pub proxmox: ProxmoxConfig,
     #[serde(default)]
     pub dashboard: DashboardConfig,
+    /// Applications shown as tiles, the Dashy replacement model.
+    #[serde(default)]
+    pub services: Vec<ServiceConfig>,
+    /// Simple monitored endpoints without a tile, kept for compatibility.
     #[serde(default)]
     pub checks: Vec<CheckConfig>,
 }
@@ -56,6 +68,7 @@ impl Default for Config {
             server: ServerConfig::default(),
             proxmox: ProxmoxConfig::default(),
             dashboard: DashboardConfig::default(),
+            services: Vec::new(),
             checks: Vec::new(),
         }
     }
@@ -67,9 +80,12 @@ pub struct ServerConfig {
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
-    /// Optional bearer token protecting the mutating endpoints (start/stop/reboot).
+    /// Optional bearer token protecting the write endpoints (start/stop/reboot).
     #[serde(default)]
     pub api_token: Option<String>,
+    /// Optional HTTP basic authentication for the whole dashboard.
+    #[serde(default)]
+    pub basic_auth: Option<BasicAuth>,
 }
 
 impl Default for ServerConfig {
@@ -78,26 +94,27 @@ impl Default for ServerConfig {
             host: default_host(),
             port: default_port(),
             api_token: None,
+            basic_auth: None,
         }
     }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BasicAuth {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProxmoxConfig {
-    /// Base URL of the Proxmox VE API, for example https://pve.lan:8006
     #[serde(default = "default_endpoint")]
     pub endpoint: String,
-    /// Token id in the form user@realm!tokenname
     #[serde(default)]
     pub token_id: String,
-    /// Secret uuid of the API token
     #[serde(default)]
     pub secret: String,
-    /// Verify the TLS certificate of the Proxmox endpoint.
-    /// Proxmox ships a self-signed CA, so this is disabled by default.
     #[serde(default = "default_false")]
     pub verify_tls: bool,
-    /// Serve simulated data instead of querying a real cluster.
     #[serde(default = "default_false")]
     pub demo: bool,
 }
@@ -134,25 +151,105 @@ impl Default for DashboardConfig {
     }
 }
 
+/// One tile of the dashboard: an application, its status probe and its widgets.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServiceConfig {
+    pub name: String,
+    /// Link opened when the tile is clicked.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Emoji or short text shown as the tile icon.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Category used to group tiles in the sidebar.
+    #[serde(default = "default_group")]
+    pub group: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Probe kind: http, tcp, dns or none.
+    #[serde(default)]
+    pub check: Option<String>,
+    /// Probe target: url for http, host:port for tcp, host for dns.
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default = "default_check_interval")]
+    pub interval_seconds: u64,
+    #[serde(default)]
+    pub expect_status: Option<u16>,
+    #[serde(default = "default_check_timeout")]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub widgets: Vec<WidgetConfig>,
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            url: None,
+            icon: None,
+            group: default_group(),
+            description: None,
+            tags: Vec::new(),
+            check: None,
+            target: None,
+            interval_seconds: default_check_interval(),
+            expect_status: None,
+            timeout_ms: default_check_timeout(),
+            widgets: Vec::new(),
+        }
+    }
+}
+
+/// A live value pulled from an application API and shown on the tile.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct WidgetConfig {
+    pub label: String,
+    pub url: String,
+    /// Dot separated path inside the JSON answer, for example data.count.
+    #[serde(default)]
+    pub json_path: Option<String>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// Extra HTTP header, for example "X-Api-Key: abcdef".
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default = "default_widget_interval")]
+    pub interval_seconds: u64,
+    #[serde(default = "default_check_timeout")]
+    pub timeout_ms: u64,
+}
+
+impl Default for WidgetConfig {
+    fn default() -> Self {
+        Self {
+            label: String::new(),
+            url: String::new(),
+            json_path: None,
+            unit: None,
+            header: None,
+            interval_seconds: default_widget_interval(),
+            timeout_ms: default_check_timeout(),
+        }
+    }
+}
+
+/// A simple monitored endpoint, without a tile.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CheckConfig {
     pub name: String,
-    /// http, tcp or dns
     #[serde(default = "default_check_kind")]
     pub kind: String,
-    /// Target URL for http checks
     #[serde(default)]
     pub url: Option<String>,
-    /// Target host for tcp and dns checks
     #[serde(default)]
     pub host: Option<String>,
-    /// Target port for tcp checks
     #[serde(default)]
     pub port: Option<u16>,
-    /// HTTP verb, defaults to GET
     #[serde(default)]
     pub method: Option<String>,
-    /// Expected HTTP status code, defaults to 200
     #[serde(default)]
     pub expect_status: Option<u16>,
     #[serde(default = "default_check_interval")]
@@ -177,8 +274,35 @@ impl Default for CheckConfig {
     }
 }
 
+impl CheckConfig {
+    /// Turn a plain endpoint check into a tile so both live in the same place.
+    pub fn into_service(self) -> ServiceConfig {
+        let (kind, target) = match self.kind.to_lowercase().as_str() {
+            "tcp" => (
+                "tcp".to_string(),
+                format!("{}:{}", self.host.clone().unwrap_or_default(), self.port.unwrap_or(0)),
+            ),
+            "dns" => ("dns".to_string(), self.host.clone().unwrap_or_default()),
+            _ => ("http".to_string(), self.url.clone().unwrap_or_default()),
+        };
+        ServiceConfig {
+            name: self.name,
+            url: self.url,
+            icon: Some("📡".to_string()),
+            group: "Surveillance".to_string(),
+            description: None,
+            tags: Vec::new(),
+            check: Some(kind),
+            target: Some(target),
+            interval_seconds: self.interval_seconds,
+            expect_status: self.expect_status,
+            timeout_ms: self.timeout_ms,
+            widgets: Vec::new(),
+        }
+    }
+}
+
 impl Config {
-    /// Load the configuration from a file, then apply environment overrides.
     pub fn load(explicit: Option<&Path>) -> Result<Config, crate::error::AppError> {
         let mut cfg = match explicit {
             Some(path) => Config::from_file(path)?,
@@ -220,8 +344,13 @@ impl Config {
     pub fn from_file(path: &Path) -> Result<Config, crate::error::AppError> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| crate::error::AppError::Config(format!("{}: {e}", path.display())))?;
-        let cfg: Config = toml::from_str(&raw)
+        let mut cfg: Config = toml::from_str(&raw)
             .map_err(|e| crate::error::AppError::Config(format!("{}: {e}", path.display())))?;
+
+        let legacy = std::mem::take(&mut cfg.checks);
+        for check in legacy {
+            cfg.services.push(check.into_service());
+        }
         Ok(cfg)
     }
 
