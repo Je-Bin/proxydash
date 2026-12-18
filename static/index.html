@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="fr" data-theme="dark" data-accent="indigo" data-density="comfortable">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Proxydash</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css?v=__VERSION__">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+      <defs>
+        <linearGradient id="markGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="var(--accent)"/>
+          <stop offset="1" stop-color="var(--accent-2)"/>
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#markGrad)" opacity="0.18"/>
+      <rect x="2" y="2" width="36" height="36" rx="11" fill="none" stroke="url(#markGrad)" stroke-width="1.4"/>
+      <path d="M13 28V12l14 16V12" fill="none" stroke="url(#markGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="brand-text">
+      <strong id="brand-title">Proxydash</strong>
+      <span class="chip" id="cluster-chip">cluster</span>
+      <span class="chip demo" id="demo-chip" hidden>demo</span>
+    </div>
+  </div>
+
+  <div class="top-actions">
+    <button class="search-btn" id="search-btn" type="button" aria-label="Rechercher">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.6-3.6"></path></svg>
+      <span>Rechercher</span>
+      <kbd>⌘K</kbd>
+    </button>
+    <div class="live" id="live" title="Etat de la connexion">
+      <i></i><span id="live-label">connexion…</span>
+    </div>
+    <button class="icon-btn" id="theme-btn" type="button" title="Basculer le theme" aria-label="Basculer le theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path></svg>
+    </button>
+    <button class="icon-btn" id="settings-btn" type="button" title="Parametres" aria-label="Parametres">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 2.6v2.3M12 19.1v2.3M4.3 4.3l1.7 1.7M18 18l1.7 1.7M2.6 12h2.3M19.1 12h2.3M4.3 19.7 6 18M18 6l1.7-1.7"></path></svg>
+    </button>
+  </div>
+</header>
+
+<main class="grid" id="grid">
+  <section class="card span-4" data-section="cluster" draggable="true">
+    <header class="card-head">
+      <h2>Cluster</h2>
+      <span class="card-sub" id="cluster-sub"></span>
+      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+    </header>
+    <div class="gauges" id="cluster-gauges"></div>
+    <div class="kv" id="cluster-kv"></div>
+    <div class="alerts" id="cluster-alerts"></div>
+  </section>
+
+  <section class="card span-8" data-section="nodes" draggable="true">
+    <header class="card-head">
+      <h2>Noeuds</h2>
+      <span class="card-sub" id="nodes-sub"></span>
+      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+    </header>
+    <div class="node-grid" id="nodes-grid"></div>
+  </section>
+
+  <section class="card span-8" data-section="guests" draggable="true">
+    <header class="card-head">
+      <h2>Machines</h2>
+      <span class="card-sub" id="guests-sub"></span>
+      <div class="filters">
+        <input type="search" id="guest-search" placeholder="Filtrer par nom, ID, noeud…" autocomplete="off" spellcheck="false">
+        <div class="seg" id="guest-seg" role="group">
+          <button type="button" data-status="all" class="active">Tous</button>
+          <button type="button" data-status="running">Actives</button>
+          <button type="button" data-status="stopped">Arretees</button>
+        </div>
+      </div>
+      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+    </header>
+    <div class="guest-grid" id="guests-grid"></div>
+  </section>
+
+  <section class="card span-4" data-section="storage" draggable="true">
+    <header class="card-head">
+      <h2>Stockage</h2>
+      <span class="card-sub" id="storage-sub"></span>
+      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+    </header>
+    <div class="storage-list" id="storage-list"></div>
+  </section>
+
+  <section class="card span-6" data-section="services" draggable="true">
+    <header class="card-head">
+      <h2>Services surveilles</h2>
+      <span class="card-sub" id="services-sub"></span>
+      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+    </header>
+    <div class="svc-list" id="services-list"></div>
+  </section>
+
+  <section class="card span-6" data-section="tasks" draggable="true">
+    <header class="card-head">
+      <h2>Taches recentes</h2>
+      <span class="card-sub" id="tasks-sub"></span>
+      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+    </header>
+    <div class="task-list" id="tasks-list"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span id="foot-left">Proxydash</span>
+  <span id="foot-right"></span>
+</footer>
+
+<div class="scrim" id="scrim" hidden></div>
+
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <header class="drawer-head">
+    <h3 id="drawer-title">Details</h3>
+    <button class="icon-btn" id="drawer-close" type="button" aria-label="Fermer">✕</button>
+  </header>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<div class="modal" id="palette" hidden>
+  <div class="palette-box" role="dialog" aria-modal="true" aria-label="Palette de commandes">
+    <input id="palette-input" type="text" placeholder="Machine, noeud, stockage ou action…" autocomplete="off" spellcheck="false">
+    <div class="palette-results" id="palette-results"></div>
+  </div>
+</div>
+
+<div class="modal" id="settings" hidden>
+  <div class="palette-box settings-box" role="dialog" aria-modal="true" aria-label="Parametres">
+    <h3>Parametres</h3>
+    <label class="field">
+      <span>Theme</span>
+      <div class="seg" id="set-theme">
+        <button type="button" data-value="dark">Sombre</button>
+        <button type="button" data-value="light">Clair</button>
+      </div>
+    </label>
+    <label class="field">
+      <span>Accent</span>
+      <div class="swatches" id="set-accent"></div>
+    </label>
+    <label class="field">
+      <span>Densite</span>
+      <div class="seg" id="set-density">
+        <button type="button" data-value="compact">Compacte</button>
+        <button type="button" data-value="comfortable">Confortable</button>
+      </div>
+    </label>
+    <label class="field">
+      <span>Notifications navigateur</span>
+      <div class="seg" id="set-notifications">
+        <button type="button" data-value="off">Desactivees</button>
+        <button type="button" data-value="on">Activees</button>
+      </div>
+    </label>
+    <label class="field">
+      <span>Jeton API (actions)</span>
+      <input type="password" id="set-token" placeholder="inutile si non configure" autocomplete="off">
+    </label>
+    <p class="hint">Le jeton est garde uniquement dans cette session.</p>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="/app.js?v=__VERSION__"></script>
+</body>
+</html>
