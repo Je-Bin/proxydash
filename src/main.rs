@@ -6,6 +6,7 @@ mod icon;
 mod proxmox;
 mod services;
 mod state;
+mod util;
 mod web;
 
 use std::net::SocketAddr;
@@ -97,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(Arc::new(config), backend);
 
     tokio::spawn(state.clone().spawn_metrics_collector());
+    tokio::spawn(state.clone().spawn_config_watcher());
     tokio::spawn(state.clone().spawn_guest_watcher());
     tokio::spawn(state.clone().spawn_task_watcher());
     services::spawn_monitor(state.clone());
