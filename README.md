@@ -31,6 +31,8 @@ Proxmox, il se lance, ca suffit.
   poussee en direct vers le navigateur (SSE) et notification native possible.
 - **Vue Proxmox en bonus.** Le cluster que heberge le dashboard est supervise dans le meme
   ecran, avec demarrage et arret des VM et conteneurs en un clic.
+- **Vue Problemes.** Un seul clic dans la barre laterale pour n'afficher que les services
+  en panne, avec un point de sante sur chaque categorie.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
 - **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
@@ -106,6 +108,9 @@ interval_seconds = 60
 - Les reponses qui ne sont pas du JSON sont acceptees telles quelles : un endpoint en texte
   brut affiche son contenu sur la tuile.
 - `header` : entete HTTP additionnel, par exemple `X-Api-Key: ...`.
+- `auth` : identifiants en basic auth, `"utilisateur:motdepasse"`, pour les APIs
+  protegees (Transmission, authentik, un reverse proxy...). S'applique aussi au service
+  lui-meme : `auth` sur la tuile autorise la sonde a passer l'authentification.
 
 Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
 
@@ -183,6 +188,13 @@ password = "un-mot-de-passe-solide"
 
 Ou via un reverse proxy (nginx, Caddy, Traefik) si vous preferez gerer l'authentification
 ailleurs.
+
+## Rechargement a chaud
+
+Le fichier de configuration est relu en continu : modifiez `proxydash.toml`, gardez le
+dashboard ouvert, et les nouvelles tuiles apparaissent en quelques secondes, sans
+redemarrer le service. L'historique de disponibilite est conserve pour les services qui
+restent dans la configuration.
 
 ## Ligne de commande
 
