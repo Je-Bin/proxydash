@@ -100,6 +100,12 @@ interval_seconds = 60
 
 Les categories sont libres : ce qui apparait dans ${group${ apparait dans la barre laterale.
 
+### La section Proxmox est optionnelle
+
+Sans section `[proxmox]`, Proxydash ne sert que vos applications : aucune API token, aucun acces au
+cluster, rien a configurer sur Proxmox. Renseignez-la si vous voulez en plus superviser le cluster
+qui heberge le dashboard et demarrer ou arreter vos VM depuis l'interface.
+
 ### Migration depuis Dashy
 
 Dashy lit un YAML, Proxydash un TOML. L'entree Dashy :
