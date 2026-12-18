@@ -18,6 +18,10 @@ fn default_false() -> bool {
     false
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_refresh() -> u64 {
     10
 }
@@ -139,6 +143,9 @@ pub struct DashboardConfig {
     pub title: String,
     #[serde(default = "default_history_limit")]
     pub history_limit: usize,
+    /// Fetch the favicon of each application and serve it locally.
+    #[serde(default = "default_true")]
+    pub favicons: bool,
 }
 
 impl Default for DashboardConfig {
@@ -147,6 +154,7 @@ impl Default for DashboardConfig {
             refresh_seconds: default_refresh(),
             title: "Proxydash".to_string(),
             history_limit: default_history_limit(),
+            favicons: default_true(),
         }
     }
 }
