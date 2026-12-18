@@ -1,8 +1,10 @@
 mod api;
 mod config;
+mod configedit;
 mod dashy;
 mod error;
 mod icon;
+mod notify;
 mod proxmox;
 mod services;
 mod state;
