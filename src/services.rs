@@ -1,9 +1,13 @@
+use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::config::{ServiceConfig, WidgetConfig};
 use crate::state::{AppState, ServerEvent};
+
+/// Seven days of five minute buckets.
+pub const MAX_BUCKETS: usize = 2016;
 
 pub fn now_ts() -> i64 {
     SystemTime::now()
@@ -13,6 +17,14 @@ pub fn now_ts() -> i64 {
 }
 
 /// A live value displayed on a tile.
+/// Five minute bucket used to draw the availability heatmap.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckBucket {
+    pub ts: i64,
+    pub ok: u32,
+    pub total: u32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WidgetState {
     pub label: String,
@@ -38,6 +50,8 @@ pub struct ServiceState {
     pub message: Option<String>,
     pub last_check: Option<i64>,
     pub history: Vec<f64>,
+    /// Availability buckets, five minutes each, seven days of history.
+    pub buckets: VecDeque<CheckBucket>,
     pub ok_count: u64,
     pub total_count: u64,
     pub widgets: Vec<WidgetState>,
@@ -45,6 +59,10 @@ pub struct ServiceState {
     pub version: Option<String>,
     /// True when the application reports that an update is available.
     pub update_available: Option<bool>,
+    /// Number of Home Assistant objects in trouble.
+    pub ha_problems: Option<usize>,
+    /// Total number of Home Assistant objects.
+    pub ha_entities: Option<usize>,
     #[serde(skip)]
     pub next_due: Instant,
     #[serde(skip)]
@@ -78,11 +96,14 @@ impl ServiceState {
             message: None,
             last_check: None,
             history: Vec::new(),
+            buckets: VecDeque::new(),
             ok_count: 0,
             total_count: 0,
             widgets,
             version: None,
             update_available: None,
+            ha_problems: None,
+            ha_entities: None,
             next_due: Instant::now(),
             interval_seconds: cfg.interval_seconds.max(5),
         }
@@ -99,9 +120,32 @@ impl ServiceState {
             self.ok_count += 1;
         }
         self.uptime_pct = Some(self.ok_count as f64 / self.total_count as f64 * 100.0);
-        self.history.push(if self.status == "up" { 1.0 } else { 0.0 });
+        let ok = self.status == "up";
+        self.history.push(if ok { 1.0 } else { 0.0 });
         while self.history.len() > limit {
             self.history.remove(0);
+        }
+
+        let bucket = now_ts() / 300 * 300;
+        let mut push = true;
+        if let Some(last) = self.buckets.back_mut() {
+            if last.ts == bucket {
+                last.total += 1;
+                if ok {
+                    last.ok += 1;
+                }
+                push = false;
+            }
+        }
+        if push {
+            self.buckets.push_back(CheckBucket {
+                ts: bucket,
+                ok: if ok { 1 } else { 0 },
+                total: 1,
+            });
+        }
+        while self.buckets.len() > MAX_BUCKETS {
+            self.buckets.pop_front();
         }
         changed
     }
@@ -397,6 +441,61 @@ pub fn extract_update(payload: &serde_json::Value, path: Option<&str>) -> Option
     None
 }
 
+/// Count the Home Assistant objects that are in trouble.
+///
+/// An object is in trouble when its state is unavailable or unknown, or when
+/// it belongs to the "problem" domain created by Home Assistant itself.
+pub fn count_ha_problems(payload: &serde_json::Value) -> (usize, usize) {
+    let entities = match payload.as_array() {
+        Some(list) => list,
+        None => return (0, 0),
+    };
+    let mut problems = 0usize;
+    for entity in entities {
+        let state = entity.get("state").and_then(|v| v.as_str()).unwrap_or("");
+        let domain = entity
+            .get("entity_id")
+            .and_then(|v| v.as_str())
+            .and_then(|id| id.split('.').next())
+            .unwrap_or("");
+        if state == "unavailable" || state == "unknown" || domain == "problem" {
+            problems += 1;
+        }
+    }
+    (problems, entities.len())
+}
+
+/// Read the Home Assistant counters of a service.
+async fn fetch_home_assistant(
+    client: &reqwest::Client,
+    cfg: &ServiceConfig,
+) -> (Option<usize>, Option<usize>) {
+    let base = match &cfg.ha_url {
+        Some(url) => url.trim_end_matches('/'),
+        None => return (None, None),
+    };
+    let timeout = Duration::from_millis(cfg.timeout_ms.max(500));
+    let mut request = client.get(format!("{}/api/states", base));
+    if let Some(token) = &cfg.ha_token {
+        request = request.bearer_auth(token.trim());
+    }
+    match tokio::time::timeout(timeout, request.send()).await {
+        Ok(Ok(response)) => {
+            if !response.status().is_success() {
+                return (None, None);
+            }
+            match response.json::<serde_json::Value>().await {
+                Ok(payload) => {
+                    let (problems, total) = count_ha_problems(&payload);
+                    (Some(problems), Some(total))
+                }
+                Err(_) => (None, None),
+            }
+        }
+        _ => (None, None),
+    }
+}
+
 /// Read the version and update status of an application.
 async fn fetch_version(client: &reqwest::Client, cfg: &ServiceConfig) -> (Option<String>, Option<bool>) {
     let url = match &cfg.version_url {
@@ -479,15 +578,21 @@ pub fn spawn_monitor(state: AppState) {
                     } else {
                         fetch_version(&client, &cfg).await
                     };
-                    (cfg, outcome, version, update)
+                    let (problems, entities) = if demo {
+                        (None, None)
+                    } else {
+                        fetch_home_assistant(&client, &cfg).await
+                    };
+                    (cfg, outcome, version, update, problems, entities)
                 }
             });
             let results = futures_util::future::join_all(handles).await;
 
             let mut events: Vec<(String, String, Option<u64>)> = Vec::new();
+            let mut transitions: Vec<(String, String, String)> = Vec::new();
             {
                 let mut guard = state.services.write().await;
-                for (cfg, outcome, version, update) in results {
+                for (cfg, outcome, version, update, problems, entities) in results {
                     if let Some(entry) = guard.iter_mut().find(|s| s.name == cfg.name) {
                         let limit = state.config.read().await.dashboard.history_limit.min(180);
                         if version.is_some() {
@@ -496,7 +601,13 @@ pub fn spawn_monitor(state: AppState) {
                         if update.is_some() {
                             entry.update_available = update;
                         }
+                        if problems.is_some() {
+                            entry.ha_problems = problems;
+                            entry.ha_entities = entities;
+                        }
+                        let previous = entry.status.clone();
                         if entry.apply_probe(outcome, limit) {
+                            transitions.push((entry.name.clone(), previous, entry.status.clone()));
                             events.push((
                                 entry.name.clone(),
                                 entry.status.clone(),
@@ -514,6 +625,54 @@ pub fn spawn_monitor(state: AppState) {
                     latency_ms,
                     ts: now_ts(),
                 });
+            }
+
+            // Record every outage so the incident timeline stays accurate.
+            if !transitions.is_empty() {
+                let now = now_ts();
+                let mut incidents = state.incidents.write().await;
+                for (name, _previous, current) in &transitions {
+                    if current == "down" {
+                        incidents.push(crate::state::Incident {
+                            service: name.clone(),
+                            start: now,
+                            end: None,
+                            duration: None,
+                        });
+                    } else if current == "up" {
+                        if let Some(incident) = incidents
+                            .iter_mut()
+                            .rev()
+                            .find(|item| item.service == *name && item.end.is_none())
+                        {
+                            incident.end = Some(now);
+                            incident.duration = incident.end.map(|end| end - incident.start);
+                        }
+                    }
+                }
+                while incidents.len() > 1000 {
+                    incidents.remove(0);
+                }
+            }
+
+            // Send the webhook notifications.
+            let notify_config = { state.config.read().await.notify.clone() };
+            for (name, _previous, current) in &transitions {
+                let title = if current == "down" {
+                    format!("{} est hors ligne", name)
+                } else {
+                    format!("{} est de nouveau en ligne", name)
+                };
+                let message = format!("{} · {}", name, current);
+                crate::notify::send(
+                    &state.http,
+                    &notify_config,
+                    name,
+                    current,
+                    &title,
+                    &message,
+                )
+                .await;
             }
 
             // Widgets are refreshed on their own schedule.
