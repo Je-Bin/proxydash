@@ -15,14 +15,16 @@ port = 8080
 # username = "admin"
 # password = "un-mot-de-passe-solide"
 
-[proxmox]
 # Optionnel : sert a la vue "Proxmox VE" (supervision du cluster et
-# demarrage/arreter des machines). Le reste du dashboard n'en depend pas.
-endpoint = "https://pve.lan:8006"
-token_id = "proxydash@pve!dashboard"
-secret = "00000000-0000-0000-0000-000000000000"
-verify_tls = false
-demo = false
+# demarrage/arreter des machines). Le reste du dashboard n'en depend pas :
+# commentez cette section pour un dashboard purely "applications".
+#
+# [proxmox]
+# endpoint = "https://pve.lan:8006"
+# token_id = "proxydash@pve!dashboard"
+# secret = "00000000-0000-0000-0000-000000000000"
+# verify_tls = false
+# demo = false
 
 [dashboard]
 title = "Proxydash"
