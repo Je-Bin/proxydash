@@ -20,8 +20,12 @@ Proxmox, il se lance, ca suffit.
 ## Ce que Proxydash fait mieux que Dashy
 
 - **Les vraies icones, sans les configurer.** Dashy exige une URL d'image ou une police
-  d'icones par tuile. Proxydash recupere le favicon de chaque application, le sert
-  lui-meme (cache de 12 h) et affiche un monogramme quand l'application n'en expose pas.
+  d'icones par tuile. Proxydash lit la page de chaque application, recupere son
+  `apple-touch-icon` (donc la vraie icône, en haute résolution), la sert lui-meme
+  (cache de 12 h) et ne tombe sur l'emoji ou le monogramme qu'en dernier recours.
+- **Versions et mises a jour.** Une tuile peut afficher la version de l'application et
+  signaler qu'une mise a jour est disponible : badge `v3.5.2`, pastille orange `↑ MAJ`
+  quand l'application le dit (`updateAvailable`).
 - **Des widgets qui marchent.** Dashy bloque sur CORS quand une application expose une API.
   Proxydash appelle les API depuis le serveur : Nextcloud, Sonarr, Pi-hole, Uptime Kuma,
   Home Assistant... affichent leurs chiffres sans configuration CORS.
@@ -33,6 +37,9 @@ Proxmox, il se lance, ca suffit.
   ecran, avec demarrage et arret des VM et conteneurs en un clic.
 - **Vue Problemes.** Un seul clic dans la barre laterale pour n'afficher que les services
   en panne, avec un point de sante sur chaque categorie.
+- **Tuiles réordonnables.** Glisse-depose pour remettre tes applications dans l'ordre
+  que tu veux : l'ordre est memorise dans le navigateur.
+- **Rafraichissement au choix.** 5, 10, 30 ou 60 secondes, reglage dans les parametres.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
 - **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
@@ -111,6 +118,11 @@ interval_seconds = 60
 - `auth` : identifiants en basic auth, `"utilisateur:motdepasse"`, pour les APIs
   protegees (Transmission, authentik, un reverse proxy...). S'applique aussi au service
   lui-meme : `auth` sur la tuile autorise la sonde a passer l'authentification.
+- `version_url` : URL qui expose la version de l'application, par exemple
+  `http://sonarr.lan/api/v3/system/status`. Le champ de version est detecte
+  automatiquement (`version`, `Version`, `versionstring`...). `version_path` force un
+  chemin precis, `version_header` ajoute une cle d'API (`"X-Api-Key: ..."`).
+- `update_path` : chemin du booleen de mise a jour, `updateAvailable` par defaut.
 
 Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
 
