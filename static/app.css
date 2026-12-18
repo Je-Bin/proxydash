@@ -328,6 +328,25 @@ kbd {
 .tile-glyph { font-size: 21px; line-height: 1; }
 
 .tile-body { grid-area: body; min-width: 0; display: grid; gap: 2px; align-content: start; }
+.tile-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tile-title h3 { overflow: hidden; text-overflow: ellipsis; }
+.version {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  flex: none;
+}
+.version.update {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+.tile.dragging { opacity: 0.35; }
 .tile-body h3 { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-body p {
   margin: 0;
