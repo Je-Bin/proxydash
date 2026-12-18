@@ -141,6 +141,8 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             version_path: None,
             version_header: None,
             update_path: None,
+            ha_url: None,
+            ha_token: None,
             target,
             interval_seconds: 60,
             expect_status: None,
