@@ -11,7 +11,7 @@ fn default_port() -> u16 {
 }
 
 fn default_endpoint() -> String {
-    "https://127.0.0.1:8006".to_string()
+    String::new()
 }
 
 fn default_false() -> bool {
@@ -387,14 +387,14 @@ impl Config {
         if self.proxmox.demo {
             return Ok(());
         }
+        // The Proxmox integration is optional: without it the dashboard only
+        // serves the applications and their widgets.
         if self.proxmox.endpoint.is_empty() {
-            return Err(crate::error::AppError::Config(
-                "proxmox.endpoint is required (or enable demo mode)".to_string(),
-            ));
+            return Ok(());
         }
         if self.proxmox.token_id.is_empty() || self.proxmox.secret.is_empty() {
             return Err(crate::error::AppError::Config(
-                "proxmox.token_id and proxmox.secret are required (or enable demo mode)".to_string(),
+                "proxmox.token_id and proxmox.secret are required when an endpoint is set".to_string(),
             ));
         }
         Ok(())
