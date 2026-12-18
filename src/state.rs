@@ -6,10 +6,10 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::sync::{broadcast, RwLock};
 
-use crate::checks::CheckState;
 use crate::config::Config;
 use crate::error::AppError;
 use crate::proxmox::Backend;
+use crate::services::ServiceState;
 
 pub fn now_ts() -> i64 {
     SystemTime::now()
@@ -21,9 +21,11 @@ pub fn now_ts() -> i64 {
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    /// Effective service list: the file configuration, or the demo stack.
+    pub service_configs: Arc<Vec<crate::config::ServiceConfig>>,
     pub backend: Backend,
     pub metrics: Arc<RwLock<HashMap<String, MetricHistory>>>,
-    pub checks: Arc<RwLock<HashMap<String, CheckState>>>,
+    pub services: Arc<RwLock<Vec<ServiceState>>>,
     pub guest_states: Arc<RwLock<HashMap<(String, u64), String>>>,
     pub events: broadcast::Sender<ServerEvent>,
     pub started_at: DateTime<Utc>,
@@ -71,7 +73,7 @@ pub enum ServerEvent {
         status: String,
         ts: i64,
     },
-    Check {
+    Service {
         name: String,
         status: String,
         latency_ms: Option<u64>,
@@ -82,29 +84,23 @@ pub enum ServerEvent {
 impl AppState {
     pub fn new(config: Arc<Config>, backend: Backend) -> Self {
         let (events, _) = broadcast::channel(256);
-        let mut checks = HashMap::new();
-        for check in &config.checks {
-            checks.insert(check.name.clone(), CheckState::from_config(check));
+
+        let mut service_configs = config.services.clone();
+        if service_configs.is_empty() && backend.is_demo() {
+            service_configs = crate::proxmox::demo::demo_services();
         }
-        if backend.is_demo() && config.checks.is_empty() {
-            checks.insert(
-                "Homepage".to_string(),
-                CheckState::demo("Homepage", "http", "https://nextcloud.lan"),
-            );
-            checks.insert(
-                "Passerelle".to_string(),
-                CheckState::demo("Passerelle", "tcp", "192.168.1.1:443"),
-            );
-            checks.insert(
-                "DNS interne".to_string(),
-                CheckState::demo("DNS interne", "dns", "nas.lan"),
-            );
-        }
+
+        let services = service_configs
+            .iter()
+            .map(ServiceState::from_config)
+            .collect::<Vec<_>>();
+
         Self {
             config,
+            service_configs: Arc::new(service_configs),
             backend,
             metrics: Arc::new(RwLock::new(HashMap::new())),
-            checks: Arc::new(RwLock::new(checks)),
+            services: Arc::new(RwLock::new(services)),
             guest_states: Arc::new(RwLock::new(HashMap::new())),
             events,
             started_at: Utc::now(),
@@ -159,31 +155,6 @@ impl AppState {
             let limit = self.config.dashboard.history_limit;
             let mut guard = self.metrics.write().await;
             guard.entry(name).or_default().push(sample, limit);
-        }
-
-        if self.backend.is_demo() && self.config.checks.is_empty() {
-            let stamp = now_ts();
-            let mut guard = self.checks.write().await;
-            for entry in guard.values_mut() {
-                let flapping = entry.name == "DNS interne" && (stamp / 180) % 3 == 0;
-                entry.status = if flapping { "down".to_string() } else { "up".to_string() };
-                entry.message = if flapping {
-                    Some("no record".to_string())
-                } else {
-                    None
-                };
-                entry.latency_ms = Some(18 + ((stamp * 7 + entry.name.len() as i64 * 23) % 210) as u64);
-                entry.last_check = Some(stamp);
-                entry.total_count += 1;
-                if !flapping {
-                    entry.ok_count += 1;
-                }
-                entry.uptime_pct = Some(entry.ok_count as f64 / entry.total_count as f64 * 100.0);
-                entry.history.push(if flapping { 0.0 } else { 1.0 });
-                while entry.history.len() > 120 {
-                    entry.history.remove(0);
-                }
-            }
         }
         Ok(())
     }
