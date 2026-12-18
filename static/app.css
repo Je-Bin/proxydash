@@ -246,6 +246,7 @@ kbd {
 
 .content { min-width: 0; display: grid; gap: 18px; }
 .view { display: grid; gap: 16px; align-content: start; }
+.view[hidden] { display: none; }
 
 .view-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .view-head h2 { font-size: 17px; }
