@@ -29,10 +29,21 @@ pub struct AppState {
     pub services: Arc<RwLock<Vec<ServiceState>>>,
     pub guest_states: Arc<RwLock<HashMap<(String, u64), String>>>,
     pub icons: crate::icon::IconCache,
+    /// History of the outages, one entry per incident.
+    pub incidents: Arc<RwLock<Vec<Incident>>>,
     pub http: reqwest::Client,
     pub events: broadcast::Sender<ServerEvent>,
     pub started_at: DateTime<Utc>,
     config_stamp: Arc<Mutex<Option<SystemTime>>>,
+}
+
+/// One outage of a service.
+#[derive(Debug, Clone, Serialize)]
+pub struct Incident {
+    pub service: String,
+    pub start: i64,
+    pub end: Option<i64>,
+    pub duration: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -123,6 +134,7 @@ impl AppState {
             services: Arc::new(RwLock::new(services)),
             guest_states: Arc::new(RwLock::new(HashMap::new())),
             icons: crate::icon::IconCache::new(),
+            incidents: Arc::new(RwLock::new(Vec::new())),
             http,
             events,
             started_at: Utc::now(),
