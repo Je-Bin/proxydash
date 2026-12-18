@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -23,6 +23,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/overview", get(overview))
         .route("/api/services", get(services_endpoint))
         .route("/api/nodes", get(nodes_endpoint))
+        .route("/api/icon", get(icon_endpoint))
         .route("/api/guests", get(guests_endpoint))
         .route("/api/health", get(health))
         .route("/api/events", get(events_stream))
@@ -334,6 +335,54 @@ async fn services_endpoint(State(state): State<AppState>) -> Result<Json<Value>,
         guard.clone()
     };
     Ok(Json(json!(services)))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IconQuery {
+    url: String,
+}
+
+/// Serve the favicon of an application, fetched and cached by the server.
+async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQuery>) -> Response {
+    if !state.config.dashboard.favicons || state.backend.is_demo() {
+        return (StatusCode::NOT_FOUND, "icones desactivees").into_response();
+    }
+
+    let key = crate::icon::base_url(&query.url);
+    if key.is_empty() {
+        return (StatusCode::BAD_REQUEST, "url invalide").into_response();
+    }
+
+    if let Some(found) = state.icons.get(&key) {
+        return (
+            [
+                (header::CONTENT_TYPE, found.content_type.as_str()),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            found.data.to_vec(),
+        )
+            .into_response();
+    }
+
+    match crate::icon::fetch(&state.http, &key).await {
+        Ok(found) => {
+            let content_type = found.content_type.clone();
+            let data = found.data.clone();
+            state.icons.put(&key, found);
+            (
+                [
+                    (header::CONTENT_TYPE, content_type.as_str()),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                data.to_vec(),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            tracing::debug!("icon {key}: {e}");
+            (StatusCode::NOT_FOUND, "icone introuvable").into_response()
+        }
+    }
 }
 
 async fn nodes_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
