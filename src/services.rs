@@ -208,12 +208,24 @@ fn demo_probe(cfg: &ServiceConfig, stamp: u64) -> Probe {
 }
 
 /// Read a dot separated path inside a JSON payload.
+///
+/// The special segment "length" returns the number of elements of an array or
+/// of the keys of an object, which covers "how many items" widgets.
 pub fn extract_json_path(value: &serde_json::Value, path: &str) -> Option<String> {
     if path.is_empty() {
         return Some(value_to_string(value));
     }
     let mut current = value;
     for part in path.split('.') {
+        if part == "length" {
+            let count = match current {
+                serde_json::Value::Array(items) => items.len(),
+                serde_json::Value::Object(map) => map.len(),
+                serde_json::Value::String(text) => text.chars().count(),
+                _ => return None,
+            };
+            return Some(count.to_string());
+        }
         current = match current {
             serde_json::Value::Object(map) => map.get(part)?,
             serde_json::Value::Array(items) => {
@@ -253,7 +265,11 @@ async fn fetch_widget(
             if !response.status().is_success() {
                 return (None, Some(format!("HTTP {}", response.status().as_u16())));
             }
-            match response.json::<serde_json::Value>().await {
+            let body = match response.text().await {
+                Ok(body) => body,
+                Err(e) => return (None, Some(e.to_string())),
+            };
+            match serde_json::from_str::<serde_json::Value>(&body) {
                 Ok(payload) => {
                     let value = match &cfg.json_path {
                         Some(path) => extract_json_path(&payload, path),
@@ -264,7 +280,16 @@ async fn fetch_widget(
                         None => (None, Some("cle absente".to_string())),
                     }
                 }
-                Err(e) => (None, Some(e.to_string())),
+                // Not JSON: a plain text endpoint is a valid widget too.
+                Err(_) => {
+                    let text = body.trim().replace('\n', " ");
+                    if text.is_empty() {
+                        (None, Some("reponse vide".to_string()))
+                    } else {
+                        let trimmed: String = text.chars().take(80).collect();
+                        (Some(trimmed), None)
+                    }
+                }
             }
         }
         Ok(Err(e)) => (None, Some(e.to_string())),
