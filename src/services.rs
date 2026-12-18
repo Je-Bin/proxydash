@@ -179,7 +179,14 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
         }
         "http" | "https" => {
             let started = Instant::now();
-            match tokio::time::timeout(timeout, client.get(&target).send()).await {
+            let mut request = client.get(&target);
+            if let Some(credentials) = &cfg.auth {
+                request = request.header(
+                    reqwest::header::AUTHORIZATION,
+                    crate::util::basic_auth_value(credentials),
+                );
+            }
+            match tokio::time::timeout(timeout, request.send()).await {
                 Ok(Ok(response)) => {
                     let code = response.status().as_u16();
                     let latency = started.elapsed().as_millis() as u64;
@@ -270,6 +277,12 @@ async fn fetch_widget(
             request = request.header(name.trim(), value.trim());
         }
     }
+    if let Some(credentials) = &cfg.auth {
+        request = request.header(
+            reqwest::header::AUTHORIZATION,
+            crate::util::basic_auth_value(credentials),
+        );
+    }
 
     match tokio::time::timeout(timeout, request.send()).await {
         Ok(Ok(response)) => {
@@ -333,7 +346,7 @@ pub fn spawn_monitor(state: AppState) {
         loop {
             ticker.tick().await;
 
-            let configs = state.service_configs.clone();
+            let configs = state.service_configs.read().await.clone();
             if configs.is_empty() {
                 continue;
             }
@@ -374,7 +387,7 @@ pub fn spawn_monitor(state: AppState) {
                 let mut guard = state.services.write().await;
                 for (cfg, outcome) in results {
                     if let Some(entry) = guard.iter_mut().find(|s| s.name == cfg.name) {
-                        let limit = state.config.dashboard.history_limit.min(180);
+                        let limit = state.config.read().await.dashboard.history_limit.min(180);
                         if entry.apply_probe(outcome, limit) {
                             events.push((
                                 entry.name.clone(),
