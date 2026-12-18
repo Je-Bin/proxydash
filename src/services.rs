@@ -110,7 +110,13 @@ impl ServiceState {
     }
 
     fn apply_probe(&mut self, outcome: Probe, limit: usize) -> bool {
-        let changed = self.status != "pending" && self.status != outcome.status;
+        // The very first check only counts when the service is already down:
+        // a service that answers on the first probe did not just recover.
+        let changed = if self.status == "pending" {
+            outcome.status == "down"
+        } else {
+            self.status != outcome.status && outcome.status != "none" && self.status != "none"
+        };
         self.status = outcome.status;
         self.latency_ms = outcome.latency_ms;
         self.message = outcome.message;
