@@ -69,8 +69,30 @@
         <h2 id="apps-title">Applications</h2>
         <span class="view-sub" id="apps-sub"></span>
         <input type="search" id="apps-search" placeholder="Filtrer les applications…" autocomplete="off" spellcheck="false">
+        <div class="seg" id="view-mode" role="group">
+          <button type="button" data-view="grid" class="active" title="Tuiles">▦</button>
+          <button type="button" data-view="list" title="Liste dense">☰</button>
+        </div>
       </div>
       <div id="apps-groups"></div>
+      <div class="compact-list" id="apps-list" hidden></div>
+    </section>
+
+    <section class="view" id="view-incidents" hidden>
+      <div class="view-head">
+        <h2>Incidents</h2>
+        <span class="view-sub" id="incidents-sub"></span>
+      </div>
+      <div class="incident-list" id="incidents-list"></div>
+    </section>
+
+    <section class="view" id="view-manage" hidden>
+      <div class="view-head">
+        <h2>Gestion des applications</h2>
+        <span class="view-sub" id="manage-sub"></span>
+        <button class="act primary" id="manage-add" type="button">+ Ajouter</button>
+      </div>
+      <div class="manage-list" id="manage-list"></div>
     </section>
 
     <section class="view" id="view-proxmox" hidden>
@@ -151,14 +173,20 @@
 
 <div class="modal" id="palette" hidden>
   <div class="palette-box" role="dialog" aria-modal="true" aria-label="Palette de commandes">
-    <input id="palette-input" type="text" placeholder="Application, machine, nœud ou action…" autocomplete="off" spellcheck="false">
+    <div class="modal-head">
+      <input id="palette-input" type="text" placeholder="Application, machine, nœud ou action…" autocomplete="off" spellcheck="false">
+      <button class="icon-btn" id="palette-close" type="button" aria-label="Fermer">✕</button>
+    </div>
     <div class="palette-results" id="palette-results"></div>
   </div>
 </div>
 
 <div class="modal" id="settings" hidden>
   <div class="palette-box settings-box" role="dialog" aria-modal="true" aria-label="Parametres">
-    <h3>Parametres</h3>
+    <div class="modal-head">
+      <h3>Parametres</h3>
+      <button class="icon-btn" id="settings-close" type="button" aria-label="Fermer">✕</button>
+    </div>
     <label class="field">
       <span>Theme</span>
       <div class="seg" id="set-theme">
@@ -198,6 +226,63 @@
       <input type="password" id="set-token" placeholder="inutile si non configure" autocomplete="off">
     </label>
     <p class="hint">Le jeton est garde uniquement dans cette session.</p>
+    <label class="field">
+      <span>Webhook de notification</span>
+      <input type="text" id="set-webhook" placeholder="http://ntfy.lan/proxydash" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Format du webhook</span>
+      <div class="seg" id="set-webhook-template">
+        <button type="button" data-value="ntfy">ntfy</button>
+        <button type="button" data-value="slack">Slack</button>
+        <button type="button" data-value="discord">Discord</button>
+        <button type="button" data-value="gotify">Gotify</button>
+      </div>
+    </label>
+    <p class="hint">Le webhook se configure dans la section <code>[notify]</code> du fichier TOML.</p>
+    <a class="kiosk-link" id="kiosk-link" href="/kiosk" target="_blank">Ouvrir le mode TV (kiosque) ↗</a>
+    <h4 class="drawer-sub">Raccourcis</h4>
+    <div class="shortcut-help">
+      <div><span>Applications</span><kbd>g puis a</kbd></div>
+      <div><span>Proxmox</span><kbd>g puis p</kbd></div>
+      <div><span>Incidents</span><kbd>g puis i</kbd></div>
+      <div><span>Gestion</span><kbd>g puis m</kbd></div>
+      <div><span>Rechercher</span><kbd>/</kbd></div>
+      <div><span>Palette</span><kbd>⌘K</kbd></div>
+      <div><span>Theme</span><kbd>t</kbd></div>
+      <div><span>Rafraichir</span><kbd>r</kbd></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="service-form" hidden>
+  <div class="palette-box settings-box" role="dialog" aria-modal="true" aria-label="Application">
+    <div class="modal-head">
+      <h3 id="form-title">Nouvelle application</h3>
+      <button class="icon-btn" id="form-close" type="button" aria-label="Fermer">✕</button>
+    </div>
+    <div class="form-grid">
+      <label class="field"><span>Nom</span><input id="f-name" type="text" placeholder="Nextcloud"></label>
+      <label class="field"><span>Adresse</span><input id="f-url" type="text" placeholder="https://nextcloud.lan"></label>
+      <label class="field"><span>Icone (emoji ou URL)</span><input id="f-icon" type="text" placeholder="☁️"></label>
+      <label class="field"><span>Categorie</span><input id="f-group" type="text" placeholder="Stockage"></label>
+      <label class="field"><span>Description</span><input id="f-description" type="text" placeholder="Fichiers et agenda"></label>
+      <label class="field"><span>Sonde</span>
+        <select id="f-check">
+          <option value="http">http</option>
+          <option value="tcp">tcp</option>
+          <option value="dns">dns</option>
+          <option value="none">aucune</option>
+        </select>
+      </label>
+      <label class="field"><span>Cible de la sonde</span><input id="f-target" type="text" placeholder="https://nextcloud.lan"></label>
+      <label class="field"><span>Intervalle (secondes)</span><input id="f-interval" type="number" value="60" min="5"></label>
+      <label class="field"><span>URL de version</span><input id="f-version-url" type="text" placeholder="http://.../api/status"></label>
+    </div>
+    <div class="form-actions">
+      <button class="btn" id="form-cancel" type="button">Annuler</button>
+      <button class="btn primary" id="form-save" type="button">Enregistrer</button>
+    </div>
   </div>
 </div>
 
