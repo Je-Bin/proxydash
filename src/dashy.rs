@@ -78,7 +78,7 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             None => continue,
         };
 
-        let url = first_string(item, &["href", "url", "link", "uri"]);
+        let url = first_string(item, &["href", "url", "link", "uri", "appUrl"]);
         let icon = first_string(item, &["icon"]);
         let icon_value = pick_icon(icon.as_deref(), &name);
         let description = first_string(item, &["description", "subtitle"]);
@@ -114,7 +114,15 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             None => false,
         };
 
-        let check = if url.is_some() && (wants_status || widget_type == "ping") {
+        // Dashy can ping another URL than the one opened in the browser.
+        let ping_url = item
+            .get("widget")
+            .and_then(|widget| widget.get("ping"))
+            .and_then(|ping| ping.get("url"))
+            .and_then(as_string);
+        let target = ping_url.clone().or_else(|| url.clone());
+
+        let check = if target.is_some() && (wants_status || widget_type == "ping") {
             Some("http".to_string())
         } else {
             Some("none".to_string())
@@ -128,7 +136,7 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             description,
             tags,
             check,
-            target: url,
+            target,
             interval_seconds: 60,
             expect_status: None,
             timeout_ms: 5000,
