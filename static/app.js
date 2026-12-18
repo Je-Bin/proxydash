@@ -89,11 +89,11 @@
     }
     const min = Math.min.apply(null, data);
     const max = Math.max.apply(null, data);
-    const span = (max - min) || 1;
+    const span = max - min;
     const points = data
       .map((value, index) => {
         const x = (index / (data.length - 1)) * 100;
-        const y = 30 - ((value - min) / span) * 28;
+        const y = span === 0 ? 16 : 30 - ((value - min) / span) * 28;
         return x.toFixed(2) + ',' + y.toFixed(2);
       })
       .join(' ');
@@ -215,7 +215,7 @@
 
   /* ---------------- navigation ---------------- */
 
-  function navItem(id, icon, label, count) {
+  function navItem(id, icon, label, count, health) {
     const active =
       (state.view === 'proxmox' && id === 'proxmox') ||
       (state.view === 'apps' && id === state.group);
@@ -223,6 +223,7 @@
       '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + id + '">' +
       '<span class="ico">' + icon + '</span>' +
       '<span>' + escapeHtml(label) + '</span>' +
+      (health ? '<span class="dot ' + health + '"></span>' : '') +
       '<span class="count">' + (count === undefined ? '' : count) + '</span></button>'
     );
   }
@@ -235,11 +236,16 @@
     const totals = data.totals || {};
 
     const items = [];
-    items.push(navItem('all', '🗂', 'Toutes les applications', services.length));
+    const down = services.filter((service) => service.status === 'down').length;
+    items.push(navItem('all', '🗂', 'Toutes les applications', services.length, down ? 'ko' : 'ok'));
     items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
+    if (down) items.push(navItem('problems', '⚠', 'Problèmes', down, 'ko'));
     items.push('<div class="nav-sep">Categories</div>');
     groups.forEach((group) => {
-      items.push(navItem('group:' + group.name, '◆', group.name, group.count));
+      const groupDown = services.filter(
+        (service) => service.group === group.name && service.status === 'down',
+      ).length;
+      items.push(navItem('group:' + group.name, '◆', group.name, group.count, groupDown ? 'ko' : 'ok'));
     });
     if (data.server.proxmox !== false) {
       items.push('<div class="nav-sep">Infrastructure</div>');
@@ -310,6 +316,7 @@
         <div class="tile-foot">
           <span>${latency}</span>
           <span>${uptime}</span>
+          ${sparkline(service.history || [], 'tile-spark')}
           <span class="tile-open">Ouvrir ↗</span>
         </div>
         <button class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="Favori">${(favorite ? '★' : '☆')}</button>
@@ -325,6 +332,7 @@
 
     const list = services.filter((service) => {
       if (state.group === 'fav' && state.favorites.indexOf(service.name) === -1) return false;
+      if (state.group === 'problems' && service.status !== 'down') return false;
       if (state.group.indexOf('group:') === 0 && service.group !== state.group.slice(6)) return false;
       if (!query) return true;
       const haystack = [service.name, service.description, service.group, (service.tags || []).join(' ')]
@@ -369,6 +377,8 @@
     $('#apps-title').textContent =
       state.group === 'fav'
         ? 'Favoris'
+        : state.group === 'problems'
+          ? 'Problèmes'
         : state.group.indexOf('group:') === 0
           ? state.group.slice(6)
           : 'Applications';
@@ -1007,6 +1017,9 @@
           payload.name + (payload.latency_ms ? ' · ' + payload.latency_ms + ' ms' : ''),
         );
         scheduleRefresh(600);
+      } else if (payload.kind === 'config') {
+        toast('ok', 'Configuration rechargee', payload.services + ' services');
+        scheduleRefresh(300);
       } else if (payload.kind === 'task') {
         toast('ok', 'Tache terminee', payload.task_type + ' · ' + payload.node);
         scheduleRefresh(600);
