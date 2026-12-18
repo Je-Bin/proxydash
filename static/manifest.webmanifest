@@ -1,0 +1,12 @@
+{
+  "name": "Proxydash",
+  "short_name": "Proxydash",
+  "description": "Dashboard de vos services auto-heberges, en Rust",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070a11",
+  "theme_color": "#6366f1",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
