@@ -310,7 +310,18 @@ kbd {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
   border-radius: 13px;
+  overflow: hidden;
 }
+
+.tile-img {
+  display: none;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  border-radius: 7px;
+}
+
+.tile-glyph { font-size: 21px; line-height: 1; }
 
 .tile-body { grid-area: body; min-width: 0; display: grid; gap: 2px; align-content: start; }
 .tile-body h3 { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
