@@ -285,6 +285,7 @@ pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
             description: Some(description.to_string()),
             tags: Vec::new(),
             check: Some("http".to_string()),
+            auth: None,
             target: Some(format!("https://{host}")),
             interval_seconds: 60,
             expect_status: None,
@@ -297,6 +298,7 @@ pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
                     json_path: Some(path.to_string()),
                     unit: Some(unit.to_string()),
                     header: None,
+                    auth: None,
                     interval_seconds: 120,
                     timeout_ms: 5000,
                 })
