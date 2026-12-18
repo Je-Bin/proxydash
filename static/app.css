@@ -77,6 +77,7 @@ b { font-weight: 650; }
   justify-content: space-between;
   gap: 16px;
   padding: 13px clamp(14px, 2.4vw, 26px);
+  -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   background: color-mix(in srgb, var(--bg) 74%, transparent);
   border-bottom: 1px solid var(--border);
@@ -441,6 +442,7 @@ kbd {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   transition: border-color 0.2s ease, transform 0.2s ease;
 }
@@ -631,7 +633,7 @@ kbd {
 
 /* ---------- drawer / modals ---------- */
 
-.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(3, 6, 14, 0.6); backdrop-filter: blur(3px); }
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(3, 6, 14, 0.6); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 
 .drawer {
   position: fixed;
@@ -647,6 +649,7 @@ kbd {
   transform: translateX(102%);
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   overflow-y: auto;
+  -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
 }
 .drawer.open { transform: translateX(0); }
@@ -674,6 +677,7 @@ kbd {
   place-items: start center;
   padding-top: 12vh;
   background: rgba(3, 6, 14, 0.62);
+  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
 .palette-box {
