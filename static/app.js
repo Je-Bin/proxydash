@@ -257,6 +257,14 @@
 
   /* ---------------- application tiles ---------------- */
 
+  const isEmoji = (value) =>
+    typeof value === 'string' && value.length > 0 && value.length <= 4 && /[^\u0000-\u007F]/.test(value);
+
+  const monogram = (name) => {
+    const letter = String(name || '').match(/[a-z0-9]/i);
+    return letter ? letter[0].toUpperCase() : '◆';
+  };
+
   function renderTile(service) {
     const status = service.status || 'pending';
     const dotClass =
@@ -280,9 +288,16 @@
         ? '—'
         : service.uptime_pct.toFixed(1) + ' %';
 
+    const glyph = service.icon || '';
+    const useFavicon = !isEmoji(glyph) && !!service.url;
+    const fallback = isEmoji(glyph) ? glyph : monogram(service.name);
+    const image = useFavicon
+      ? '<img class="tile-img" src="/api/icon?url=' + encodeURIComponent(service.url) + '" alt="">'
+      : '';
+
     return `
       <article class="tile" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}">
-        <div class="tile-icon">${escapeHtml(service.icon || '◆')}</div>
+        <div class="tile-icon">${image}<span class="tile-glyph">${escapeHtml(fallback)}</span></div>
         <div class="tile-body">
           <h3>${escapeHtml(service.name)}</h3>
           <p>${escapeHtml(service.description || service.group || '')}</p>
@@ -339,6 +354,17 @@
     } else {
       holder.innerHTML = '<div class="tile-grid">' + list.map(renderTile).join('') + '</div>';
     }
+
+    $$('.tile-img').forEach((image) => {
+      image.addEventListener('load', () => {
+        image.style.display = 'block';
+        const glyph = image.parentElement.querySelector('.tile-glyph');
+        if (glyph) glyph.style.display = 'none';
+      });
+      image.addEventListener('error', () => {
+        image.style.display = 'none';
+      });
+    });
 
     $('#apps-title').textContent =
       state.group === 'fav'
