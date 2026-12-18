@@ -41,6 +41,10 @@ pub struct ServiceState {
     pub ok_count: u64,
     pub total_count: u64,
     pub widgets: Vec<WidgetState>,
+    /// Version of the application, read from its API when configured.
+    pub version: Option<String>,
+    /// True when the application reports that an update is available.
+    pub update_available: Option<bool>,
     #[serde(skip)]
     pub next_due: Instant,
     #[serde(skip)]
@@ -77,6 +81,8 @@ impl ServiceState {
             ok_count: 0,
             total_count: 0,
             widgets,
+            version: None,
+            update_available: None,
             next_due: Instant::now(),
             interval_seconds: cfg.interval_seconds.max(5),
         }
@@ -336,6 +342,97 @@ fn demo_widget_value(label: &str, index: usize) -> String {
     }
 }
 
+/// Paths tried when the version field is not given explicitly.
+const VERSION_PATHS: [&str; 8] = [
+    "version",
+    "Version",
+    "versionstring",
+    "tag_name",
+    "productVersion",
+    "data.version",
+    "ocs.data.versionstring",
+    "serverVersion",
+];
+
+const UPDATE_PATHS: [&str; 4] = [
+    "updateAvailable",
+    "UpdateAvailable",
+    "update_available",
+    "data.updateAvailable",
+];
+
+/// Extract the version of an application from its JSON answer.
+pub fn extract_version(payload: &serde_json::Value, path: Option<&str>) -> Option<String> {
+    if let Some(path) = path {
+        return extract_json_path(payload, path).filter(|value| !value.is_empty());
+    }
+    for candidate in VERSION_PATHS {
+        if let Some(value) = extract_json_path(payload, candidate) {
+            if !value.is_empty() && value != "-" {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// Extract the "an update is available" flag from an application answer.
+pub fn extract_update(payload: &serde_json::Value, path: Option<&str>) -> Option<bool> {
+    if let Some(path) = path {
+        return extract_json_path(payload, path).and_then(|value| match value.to_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        });
+    }
+    for candidate in UPDATE_PATHS {
+        if let Some(value) = extract_json_path(payload, candidate) {
+            return match value.to_lowercase().as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+/// Read the version and update status of an application.
+async fn fetch_version(client: &reqwest::Client, cfg: &ServiceConfig) -> (Option<String>, Option<bool>) {
+    let url = match &cfg.version_url {
+        Some(url) => url,
+        None => return (None, None),
+    };
+    let timeout = Duration::from_millis(cfg.timeout_ms.max(500));
+    let mut request = client.get(url);
+    if let Some(header) = &cfg.version_header {
+        if let Some((name, value)) = header.split_once(':') {
+            request = request.header(name.trim(), value.trim());
+        }
+    }
+
+    match tokio::time::timeout(timeout, request.send()).await {
+        Ok(Ok(response)) => {
+            if !response.status().is_success() {
+                return (None, None);
+            }
+            let body = match response.text().await {
+                Ok(body) => body,
+                Err(_) => return (None, None),
+            };
+            let payload: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(payload) => payload,
+                Err(_) => return (None, None),
+            };
+            (
+                extract_version(&payload, cfg.version_path.as_deref()),
+                extract_update(&payload, cfg.update_path.as_deref()),
+            )
+        }
+        _ => (None, None),
+    }
+}
+
 /// Background task probing every service and refreshing its widgets.
 pub fn spawn_monitor(state: AppState) {
     tokio::spawn(async move {
@@ -377,7 +474,12 @@ pub fn spawn_monitor(state: AppState) {
                     } else {
                         probe(&client, &cfg).await
                     };
-                    (cfg, outcome)
+                    let (version, update) = if demo {
+                        (None, None)
+                    } else {
+                        fetch_version(&client, &cfg).await
+                    };
+                    (cfg, outcome, version, update)
                 }
             });
             let results = futures_util::future::join_all(handles).await;
@@ -385,9 +487,15 @@ pub fn spawn_monitor(state: AppState) {
             let mut events: Vec<(String, String, Option<u64>)> = Vec::new();
             {
                 let mut guard = state.services.write().await;
-                for (cfg, outcome) in results {
+                for (cfg, outcome, version, update) in results {
                     if let Some(entry) = guard.iter_mut().find(|s| s.name == cfg.name) {
                         let limit = state.config.read().await.dashboard.history_limit.min(180);
+                        if version.is_some() {
+                            entry.version = version;
+                        }
+                        if update.is_some() {
+                            entry.update_available = update;
+                        }
                         if entry.apply_probe(outcome, limit) {
                             events.push((
                                 entry.name.clone(),
