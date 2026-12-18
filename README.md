@@ -40,6 +40,15 @@ Proxmox, il se lance, ca suffit.
 - **Tuiles réordonnables.** Glisse-depose pour remettre tes applications dans l'ordre
   que tu veux : l'ordre est memorise dans le navigateur.
 - **Rafraichissement au choix.** 5, 10, 30 ou 60 secondes, reglage dans les parametres.
+- **Gestion depuis l'interface.** Ajouter, renommer, deplacer et supprimer une tuile sans
+  toucher au fichier : le TOML est reecrit bloc par bloc, **vos commentaires sont conserves**.
+- **Historique des incidents.** Chaque passage en panne est horodate et duree, avec une
+  vue par service et une vue globale.
+- **Heatmap de disponibilite.** 7 jours en 7 lignes de 24 heures, plus une vue 24 h, par service.
+- **Notifications webhook.** Un seule URL pour ntfy, Slack, Discord ou Gotify, envoyee a
+  chaque changement d'etat.
+- **Mode TV (kiosque).** `/kiosk` affiche une grande grille plein ecran, ideale pour un
+  ecran de salon.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
 - **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
@@ -123,6 +132,9 @@ interval_seconds = 60
   automatiquement (`version`, `Version`, `versionstring`...). `version_path` force un
   chemin precis, `version_header` ajoute une cle d'API (`"X-Api-Key: ..."`).
 - `update_path` : chemin du booleen de mise a jour, `updateAvailable` par defaut.
+- `ha_url` et `ha_token` : URL de base et jeton d'un Home Assistant ; la tuile affiche alors
+  le nombre d'objets en panne (`XX erreurs`), c'est-a-dire les entites `unavailable`,
+  `unknown` ou du domaine `problem`.
 
 Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
 
@@ -200,6 +212,58 @@ password = "un-mot-de-passe-solide"
 
 Ou via un reverse proxy (nginx, Caddy, Traefik) si vous preferez gerer l'authentification
 ailleurs.
+
+## Notifications webhook
+
+Une seule URL suffit pour etre prevenu sur ntfy, Slack, Discord ou Gotify :
+
+~~~toml
+[notify]
+enabled = true
+url = "http://ntfy.lan/proxydash"
+template = "ntfy"      # ntfy | slack | discord | gotify | default
+header = "Authorization: Bearer xxx"   # optionnel
+~~~
+
+Le corps de la requete est construit selon le format choisi, et l'envoi part a chaque
+bascule d'etat d'un service (hors ligne / de retour en ligne).
+
+## Gérer les applications
+
+Le menu **Gerer les applications** permet d'ajouter, modifier et supprimer une tuile
+sans ouvrir le fichier. Chaque ecriture reecrit uniquement le bloc concerne du TOML :
+les commentaires, les autres sections et la mise en forme restent intacts. La
+configuration est rechargee immediatement, sans redemarrage.
+
+## Incidents et disponibilité
+
+Chaque service passe de l'etat *en ligne* a *hors ligne* ouvre un incident, horodate et
+dure. La vue **Incidents** les liste, du plus recent au plus ancien, avec la duree de
+chaque panne. Le heatmap de chaque service (7 jours et 24 heures) montre en un coup
+d'oeil les periodes instables.
+
+## Mode TV (kiosque)
+
+~~~text
+http://<dashboard>:8080/kiosk
+~~~
+
+La page se dispense de la barre superieure et de la barre laterale, les tuiles
+grandissent et se rafraichissent seules : une vue pensee pour un television ou un
+ecran de salon.
+
+## Raccourcis clavier
+
+| Raccourci | Action |
+|---|---|
+| `g` puis `a` | Applications |
+| `g` puis `p` | Proxmox |
+| `g` puis `i` | Incidents |
+| `g` puis `m` | Gestion |
+| `/` | Rechercher |
+| `Cmd/Ctrl + K` | Palette de commandes |
+| `t` | Basculer le theme |
+| `r` | Rafraichir |
 
 ## Rechargement a chaud
 
