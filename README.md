@@ -96,6 +96,9 @@ interval_seconds = 60
 ~~~
 
 - `check` : `http`, `tcp`, `dns` ou `none` pour ne pas sonder.
+  Une reponse `401` ou `403` compte comme **en ligne** (le service est vivant, il demande
+  simplement des identifiants) : c'est le cas de Plex, Transmission, Home Assistant ou
+  authentik dans la plupart des labs.
 - `target` : l'url complete en HTTP, `hote:port` en TCP, l'hote en DNS.
 - `json_path` : chemin dans la reponse JSON, par exemple `data.0.Count` ou
   `ocs.data.total_count`. Le segment special `length` donne le nombre d'elements d'une
