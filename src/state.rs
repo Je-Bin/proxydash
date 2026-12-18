@@ -86,7 +86,7 @@ impl AppState {
         for check in &config.checks {
             checks.insert(check.name.clone(), CheckState::from_config(check));
         }
-        if backend.is_demo() {
+        if backend.is_demo() && config.checks.is_empty() {
             checks.insert(
                 "Homepage".to_string(),
                 CheckState::demo("Homepage", "http", "https://nextcloud.lan"),
@@ -161,7 +161,7 @@ impl AppState {
             guard.entry(name).or_default().push(sample, limit);
         }
 
-        if self.backend.is_demo() {
+        if self.backend.is_demo() && self.config.checks.is_empty() {
             let stamp = now_ts();
             let mut guard = self.checks.write().await;
             for entry in guard.values_mut() {
