@@ -1,0 +1,20 @@
+[Unit]
+Description=Proxydash — dashboard for Proxmox VE
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=proxydash
+Group=proxydash
+ExecStart=/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/etc/proxydash
+
+[Install]
+WantedBy=multi-user.target
