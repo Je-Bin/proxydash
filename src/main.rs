@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod dashy;
 mod error;
 mod proxmox;
 mod services;
@@ -29,6 +30,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     if cli.help {
         print_usage();
+        return Ok(());
+    }
+
+    if let Some(source) = cli.import_dashy.clone() {
+        let document = if source.as_os_str() == "-" {
+            use std::io::Read;
+            let mut buffer = String::new();
+            std::io::stdin().read_to_string(&mut buffer)?;
+            buffer
+        } else {
+            std::fs::read_to_string(&source).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("{}: {e}", source.display()),
+                )
+            })?
+        };
+
+        let services = dashy::convert(&document).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, e)
+        })?;
+        let config = dashy::to_config(&services);
+        let destination = cli
+            .output
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("proxydash.toml"));
+        std::fs::write(&destination, config)?;
+        println!(
+            "{} applications importees depuis {} -> {}",
+            services.len(),
+            source.display(),
+            destination.display()
+        );
         return Ok(());
     }
 
@@ -88,6 +122,8 @@ struct Cli {
     host: Option<String>,
     port: Option<u16>,
     demo: Option<bool>,
+    import_dashy: Option<std::path::PathBuf>,
+    output: Option<std::path::PathBuf>,
     help: bool,
 }
 
@@ -110,6 +146,16 @@ impl Cli {
                 "--port" => {
                     if let Some(value) = args.next() {
                         cli.port = value.parse().ok();
+                    }
+                }
+                "--import-dashy" => {
+                    if let Some(value) = args.next() {
+                        cli.import_dashy = Some(std::path::PathBuf::from(value));
+                    }
+                }
+                "-o" | "--output" => {
+                    if let Some(value) = args.next() {
+                        cli.output = Some(std::path::PathBuf::from(value));
                     }
                 }
                 "--demo" => cli.demo = Some(true),
@@ -144,6 +190,8 @@ Options:
       --host <addr>     Interface d'ecoute (defaut: 0.0.0.0)
       --port <port>     Port d'ecoute (defaut: 8080)
       --demo            Force le mode demonstration
+      --import-dashy <file>  Convertit une config Dashy (YAML) en proxydash.toml
+  -o, --output <file>      Fichier de sortie de l'import Dashy
       --no-demo         Force la connexion a un cluster reel
   -h, --help            Affiche cette aide
 
