@@ -26,6 +26,14 @@ port = 8080
 # verify_tls = false
 # demo = false
 
+# Notifications vers un webhook (ntfy, Slack, Discord, Gotify...).
+# Le corps de la requete est adapte au format choisi.
+# [notify]
+# enabled = true
+# url = "http://ntfy.lan/proxydash"
+# template = "ntfy"          # ntfy | slack | discord | gotify | default
+# header = "Authorization: Bearer xxx"
+
 [dashboard]
 title = "Proxydash"
 refresh_seconds = 10
@@ -47,6 +55,8 @@ favicons = true
 #   version_url   : URL exposant la version de l'application
 #   version_path  : chemin du champ version dans le JSON (auto si absent)
 #   version_header: en-tete pour lire la version ("X-Api-Key: ...")
+#   ha_url         : URL de base Home Assistant, pour compter les objets en panne
+#   ha_token       : jeton d'acces long terme de Home Assistant
 # ---------------------------------------------------------------------
 
 [[services]]
