@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod dashy;
 mod error;
+mod icon;
 mod proxmox;
 mod services;
 mod state;
