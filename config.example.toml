@@ -43,6 +43,7 @@ favicons = true
 #   target      : url pour http, host:port pour tcp, host pour dns
 #   interval_seconds : frequence de la sonde
 #   expect_status : code HTTP attendu (200 par defaut)
+#   auth          : identifiants basic auth "utilisateur:motdepasse"
 # ---------------------------------------------------------------------
 
 [[services]]
