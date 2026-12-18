@@ -1,38 +1,42 @@
 # Proxydash
 
-**Un dashboard Proxmox VE plus beau, plus utile et bien plus léger que Dashy — écrit en Rust.**
+**Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 2,8 Mo.**
 
-Proxydash remplace Dashy sur un cluster Proxmox : un seul binaire Rust, aucune base de données,
-aucune chaîne de construction Node, aucune dépendance externe au navigateur. L'interface est
-intégrée dans l'exécutable, donc rien à installer à côté.
+Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
+categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
+l'executable, il n'y a ni Node.js, ni base de donnees, ni CDN a l'execution. Sur un LXC de votre
+Proxmox, il se lance, ca suffit.
 
 | | Dashy | Proxydash |
 |---|---|---|
 | Runtime | Node.js + Vue | Binaire statique Rust |
 | Poids | ~120 Mo d'image, ~80 Mo de RAM | 2,8 Mo de binaire, ~3 Mo de RAM |
-| Dépendances réseau | CDN possibles | 100 % hors ligne |
-| Actions sur les VMs | aucune | démarrer / arrêter / redémarrer |
-| Métriques temps réel | API tierces | natives Proxmox + SSE |
+| Dependances reseau | CDN possibles | 100 % hors ligne |
+| Widgets "live" | CORS a regler | Requetes faites par le serveur, aucun CORS |
+| Surveillance | plugins | HTTP / TCP / DNS natifs, alertes, SSE |
+| Authentification | reverse proxy | basique HTTP integree |
+| Installation | Node + build | un binaire, un fichier TOML |
 
 ## Ce que Proxydash fait mieux que Dashy
 
-- **Pilotage direct des machines.** Boutons démarrer / arrêter / éteindre / redémarrer sur chaque
-  VM et conteneur, avec confirmation pour les actions destructives.
-- **Vraie supervision Proxmox.** CPU, RAM, disque et charge de chaque nœud avec historique
-  Sparkline, jauges de cluster, détail par nœud (kernel, PVE, modèle CPU, swap).
-- **Flux temps réel.** Les tâches et les changements d'état sont poussés par SSE vers le
-  navigateur, sans rafraîchissement manuel.
-- **Surveillance de services intégrée.** Sondes HTTP / TCP / DNS avec latence, taux de
-  disponibilité et historique — le rôle que Dashy joue avec ses apps.
-- **Alertes intégrées.** Nœud hors ligne, stockage au-dessus de 90 %, service en panne : la
-  liste est calculée côté serveur et affichée en tête de page.
-- **Interface soignée.** Thème sombre ou clair, accent au choix, densité compacte, palette de
-  commandes (Cmd/Ctrl + K), notifications navigateur, cartes réordonnables par glisser-déposer.
-- **Zéro friction.** Un binaire, un fichier TOML, une API token. Pas de base à migrer.
+- **Des widgets qui marchent.** Dashy bloque sur CORS quand une application expose une API.
+  Proxydash appelle les API depuis le serveur : Nextcloud, Sonarr, Pi-hole, Uptime Kuma,
+  Home Assistant... affichent leurs chiffres sans configuration CORS.
+- **Sondeurs integres.** HTTP, TCP et DNS par service, avec latence, taux de disponibilite et
+  historique. Pas de plugin a installer.
+- **Alertes.** Service en panne, noeud hors ligne, stockage plein : liste calculee cote serveur,
+  poussee en direct vers le navigateur (SSE) et notification native possible.
+- **Vue Proxmox en bonus.** Le cluster que heberge le dashboard est supervise dans le meme
+  ecran, avec demarrage et arret des VM et conteneurs en un clic.
+- **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
+- **Compte minuscule.** 2,8 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
+  pour Dashy.
+- **Interface 100 % locale.** Aucun appel vers internet, aucune police distante, aucun script
+  tiers. Fonctionne hors ligne, sur un vieux NAS, dans un LXC sans privileges.
 
 ## Installation
 
-### Binaire statique
+### Binaire
 
 ~~~bash
 curl -L -o proxydash https://github.com/Je-Bin/proxydash/releases/latest/download/proxydash-linux-amd64
@@ -50,14 +54,15 @@ Le tableau de bord est disponible sur ${http://localhost:8080${.
 docker compose up -d
 ~~~
 
-### LXC sur Proxmox
+### LXC sur Proxmox (le cas d'usage de ce projet)
 
-Créez un conteneur LXC privilégié avec Nesting, montez le fichier de configuration, puis lancez
-${/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml${.
+1. Creez un conteneur LXC privilegie avec Nesting et le hook Docker si besoin.
+2. Montrez ${proxydash.toml${ dans ${/etc/proxydash/proxydash.toml${.
+3. Lancez ${/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml${.
+4. Ajoutez une ligne dans le systeme de fichiers de l'hote pour l'acces direct :
+   ${/home/user/proxydash.toml:etc/proxydash/proxydash.toml${.
 
 ### systemd
-
-Une unité fournie dans ${systemd/proxydash.service${ :
 
 ~~~bash
 sudo cp systemd/proxydash.service /etc/systemd/system/
@@ -66,61 +71,72 @@ sudo systemctl enable --now proxydash
 
 ## Configuration
 
-Tout se règle dans un unique fichier TOML. Copiez ${config.example.toml${ :
+Un seul fichier TOML, ${proxydash.toml${. Une section par service :
 
 ~~~toml
-[server]
-host = "0.0.0.0"
-port = 8080
-# api_token = "un-secret-long"   # protège les actions
-
-[proxmox]
-endpoint = "https://pve.lan:8006"
-token_id = "proxydash@pve!dashboard"
-secret = "00000000-0000-0000-0000-000000000000"
-verify_tls = false
-
-[dashboard]
-title = "Proxydash"
-refresh_seconds = 10
-
-[[checks]]
+[[services]]
 name = "Nextcloud"
-kind = "http"
 url = "https://nextcloud.lan"
+icon = "☁️"
+group = "Stockage"
+description = "Fichiers, agenda et contacts"
+check = "http"
+target = "https://nextcloud.lan"
+interval_seconds = 60
+
+  [[services.widgets]]
+  label = "Fichiers"
+  url = "https://nextcloud.lan/ocs/v2.php/apps/files_sharing/api/v1/shares"
+  json_path = "ocs.data.total_count"
+  header = "OCS-APIRequest: true"
+  interval_seconds = 300
 ~~~
 
-Les variables d'environnement take precedence sur le fichier :
-${PROXYDASH_ENDPOINT${, ${PROXYDASH_TOKEN_ID${, ${PROXYDASH_SECRET${, ${PROXYDASH_PORT${,
-${PROXYDASH_API_TOKEN${, ${PROXYDASH_DEMO${.
+- ${check${ : ${http${, ${tcp${, ${dns${ ou ${none${ pour ne pas sonder.
+- ${target${ : l'url complete en HTTP, ${hote:port${ en TCP, l'hote en DNS.
+- ${json_path${ : chemin dans la reponse JSON, par exemple ${data.0.Count${ ou
+  ${ocs.data.total_count${.
+- ${header${ : entete HTTP additionnel, par exemple ${X-Api-Key: ...${.
 
-### Créer le jeton API
+Les categories sont libres : ce qui apparait dans ${group${ apparait dans la barre laterale.
 
-Sur le nœud Proxmox :
+### Migration depuis Dashy
 
-~~~bash
-pveum user add proxydash@pve
-pveum aclmod / -user proxydash@pve -role PVEAuditor
-pveum user token add proxydash@pve dashboard --privsep 0
+Dashy lit un YAML, Proxydash un TOML. L'entree Dashy :
+
+~~~yaml
+- name: Nextcloud
+  icon: cloud
+  href: https://nextcloud.lan
+  widget:
+    type: ping
 ~~~
 
-Le rôle ${PVEAuditor${ donne un accès en lecture. Pour autoriser le pilotage des machines,
-utilisez ${PVEVMAdmin${ ou ajoutez une règle ACL ciblée sur les VM concernées.
+devient :
 
-## Sécurité
+~~~toml
+[[services]]
+name = "Nextcloud"
+icon = "☁️"
+url = "https://nextcloud.lan"
+check = "http"
+target = "https://nextcloud.lan"
+~~~
 
-- Le tableau de bord n'expose que des données de lecture par défaut.
-- Les actions (démarrer / arrêter) exigent un jeton si ${api_token${ est configuré ; le jeton
-  reste dans la session du navigateur et n'est jamais stocké côté serveur.
-- Le serveur n'écoute que sur l'interface configurée. Placez-le derrière un reverse proxy
-  authentifié (nginx, Caddy, Traefik) si le cluster est exposé sur Internet.
-- Le certificat auto-signé de Proxmox est accepté par défaut (${verify_tls = false${) :
-  activez ${verify_tls = true${ dès que vous déposez la chaîne de certification Proxmox sur
-  l'hôte.
+### Authentification
+
+~~~toml
+[server.basic_auth]
+username = "admin"
+password = "un-mot-de-passe-solide"
+~~~
+
+Ou via un reverse proxy (nginx, Caddy, Traefik) si vous preferez gerer l'authentification
+ailleurs.
 
 ## Ligne de commande
 
-~~~
+~~~text
 proxydash [options] [config.toml]
 
   -c, --config <path>   Fichier de configuration TOML
@@ -131,44 +147,51 @@ proxydash [options] [config.toml]
   -h, --help            Affiche l'aide
 ~~~
 
+Variables d'environnement : ${PROXYDASH_CONFIG${, ${PROXYDASH_HOST${, ${PROXYDASH_PORT${,
+${PROXYDASH_API_TOKEN${, ${PROXYDASH_ENDPOINT${, ${PROXYDASH_TOKEN_ID${, ${PROXYDASH_SECRET${,
+${PROXYDASH_DEMO${, ${PROXYDASH_VERIFY_TLS${.
+
+### Mode demonstration
+
+Sans fichier de configuration, Proxydash demarre en mode demo avec une pile de services
+simulee : utile pour voir l'interface avant de Brancher votre labo.
+
+~~~bash
+./proxydash --demo
+~~~
+
 ## API HTTP
 
 | Route | Description |
 |---|---|
-| ${GET /api/overview${ | tout le tableau de bord en une requête |
-| ${GET /api/nodes${ | nœuds du cluster |
+| ${GET /api/overview${ | tout le tableau de bord en une requete |
+| ${GET /api/services${ | services, etat, latence et widgets |
+| ${GET /api/nodes${ | noeuds Proxmox |
 | ${GET /api/guests${ | VM et conteneurs |
-| ${GET /api/checks${ | état des services surveillés |
-| ${GET /api/events${ | flux SSE (tâches, états, sondes) |
-| ${GET /api/guests/{kind}/{vmid}/config${ | configuration d'une machine |
-| ${POST /api/guests/{kind}/{vmid}/{action}${ | démarrer / stopper / redémarrer |
+| ${GET /api/events${ | flux SSE (services, taches, etats) |
+| ${POST /api/guests/{kind}/{vmid}/{action}${ | demarrer / stopper / redemarrer |
 
 ## Publication automatique des binaires
 
-Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les binaires
-Linux (amd64, arm64, musl) et publie une release a chaque tag `v*`.
-
-Copiez-le vers `.github/workflows/release.yml` et poussez-le :
+Le fichier ${ci/release.yml${ contient un workflow GitHub Actions qui compile les binaires
+Linux (amd64, arm64, musl) et publie une release a chaque tag ${v*${.
 
 ~~~bash
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
 git add .github/workflows/release.yml && git commit -m "ci: release workflow"
 ~~~
 
-## Développement
+## Developpement
 
 ~~~bash
+cargo run -- --demo
 cargo run -- --config config.example.toml
-cargo run --   # sans configuration, lance en mode démo
 ~~~
 
-Le mode démo simule un cluster complet : idéal pour développer l'interface sans cluster.
-Il est aussi activable par `--demo` ou `PROXYDASH_DEMO=1`.
-
-- ${src/proxmox/${ : client API Proxmox et backend de démonstration
-- ${src/checks.rs${ : sondes HTTP / TCP / DNS
-- ${src/api.rs${ : routes REST et flux SSE
-- ${static/${ : interface intégrée au binaire, sans build step
+- ${src/proxmox/${ : client API Proxmox et backend de demonstration
+- ${src/services.rs${ : sondes HTTP / TCP / DNS et lecture des widgets
+- ${src/api.rs${ : routes REST, authentification et flux SSE
+- ${static/${ : interface integree au binaire, sans build step
 
 ## Licence
 
