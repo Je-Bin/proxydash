@@ -1,49 +1,166 @@
-# Proxydash configuration.
-# Copy this file to proxydash.toml next to the binary, or to
-# /etc/proxydash/proxydash.toml, then edit the values below.
+# Proxydash — dashboard de vos services auto-heberges.
+# Copiez ce fichier en proxydash.toml (a cote du binaire ou dans
+# /etc/proxydash/proxydash.toml) et adaptez-le.
 
 [server]
 host = "0.0.0.0"
 port = 8080
 
-# Optional bearer token protecting the write endpoints (start/stop/reboot).
-# When set, the dashboard asks for it in the settings panel.
-# api_token = "a-long-random-string"
+# Jeton protege par le dashboard pour les actions Proxmox (demarrer/arreter).
+# Quand il est defini, le dashboard le demande dans les parametres.
+# api_token = "un-secret-long"
+
+# Authentification HTTP basique pour l'ensemble du tableau de bord.
+# [server.basic_auth]
+# username = "admin"
+# password = "un-mot-de-passe-solide"
 
 [proxmox]
-# Base URL of the Proxmox VE API, without the /api2/json suffix.
+# Optionnel : sert a la vue "Proxmox VE" (supervision du cluster et
+# demarrage/arreter des machines). Le reste du dashboard n'en depend pas.
 endpoint = "https://pve.lan:8006"
-
-# API token: create one with:
-#   pveum user add proxydash@pve
-#   pveum aclmod / -user proxydash@pve -role PVEAuditor
-#   pveum user token add proxydash@pve dashboard --privsep 0
 token_id = "proxydash@pve!dashboard"
 secret = "00000000-0000-0000-0000-000000000000"
-
-# Proxmox ships a self-signed CA, so certificate verification is off by default.
 verify_tls = false
-
-# Serve simulated data instead of querying a real cluster.
 demo = false
 
 [dashboard]
 title = "Proxydash"
 refresh_seconds = 10
-history_limit = 180
 
-# Services monitored by the dashboard, in addition to Proxmox itself.
-# kind = "http" | "tcp" | "dns"
+# ---------------------------------------------------------------------
+# Les applications, une par une.
+#   name        : titre de la tuile (obligatoire)
+#   url         : adresse ouverte au clic sur la tuile
+#   icon        : emoji affiche sur la tuile
+#   group       : categorite, affichee dans la barre laterale
+#   description : courte phrase sous le nom
+#   check       : http | tcp | dns | none
+#   target      : url pour http, host:port pour tcp, host pour dns
+#   interval_seconds : frequence de la sonde
+#   expect_status : code HTTP attendu (200 par defaut)
+# ---------------------------------------------------------------------
 
-[[checks]]
+[[services]]
 name = "Nextcloud"
-kind = "http"
 url = "https://nextcloud.lan"
+icon = "☁️"
+group = "Stockage"
+description = "Fichiers, agenda et contacts"
+check = "http"
+target = "https://nextcloud.lan"
 interval_seconds = 60
-timeout_ms = 5000
 
+  # Un widget lit une valeur dans la reponse JSON d'une application.
+  # Le serveur Rust fait l'appel : pas de probleme de CORS.
+  [[services.widgets]]
+  label = "Fichiers"
+  url = "https://nextcloud.lan/ocs/v2.php/apps/files_sharing/api/v1/shares"
+  json_path = "ocs.data.total_count"
+  header = "OCS-APIRequest: true"
+  interval_seconds = 300
+
+[[services]]
+name = "Immich"
+url = "https://immich.lan"
+icon = "📷"
+group = "Stockage"
+description = "Photos et videos de la famille"
+check = "http"
+target = "https://immich.lan"
+
+[[services]]
+name = "Jellyfin"
+url = "http://jellyfin.lan:8096"
+icon = "🎬"
+group = "Multimedia"
+description = "Films et series"
+check = "http"
+target = "http://jellyfin.lan:8096/health"
+
+  [[services.widgets]]
+  label = "Sessions"
+  url = "http://jellyfin.lan:8096/Sessions"
+  json_path = "data.0.Count"
+
+[[services]]
+name = "Sonarr"
+url = "http://sonarr.lan:8989"
+icon = "📺"
+group = "Gestion"
+description = "Series TV"
+check = "http"
+target = "http://sonarr.lan:8989/ping"
+
+  [[services.widgets]]
+  label = "Fileurs"
+  url = "http://sonarr.lan:8989/api/v3/queue"
+  json_path = "totalRecords"
+  header = "X-Api-Key: votre-cle-api"
+
+[[services]]
+name = "Radarr"
+url = "http://radarr.lan:7878"
+icon = "🎬"
+group = "Gestion"
+description = "Films"
+check = "http"
+target = "http://radarr.lan:7878/ping"
+
+[[services]]
+name = "Pi-hole"
+url = "http://pi.hole.lan/admin"
+icon = "🕳️"
+group = "Reseau"
+description = "DNS et bloqueur de publicites"
+check = "http"
+target = "http://pi.hole.lan/admin"
+
+  [[services.widgets]]
+  label = "Requetes"
+  url = "http://pi.hole.lan/api/stats/summary"
+  json_path = "queries.total"
+  interval_seconds = 120
+
+[[services]]
+name = "Nginx Proxy Manager"
+url = "http://npm.lan:81"
+icon = "🌐"
+group = "Reseau"
+description = "Reverse proxy et certificats"
+check = "tcp"
+target = "npm.lan:81"
+
+[[services]]
+name = "Home Assistant"
+url = "http://home.lan:8123"
+icon = "🏠"
+group = "Domotique"
+description = "Maison connectee"
+check = "http"
+target = "http://home.lan:8123"
+
+[[services]]
+name = "Vaultwarden"
+url = "https://vault.lan"
+icon = "🔑"
+group = "Outils"
+description = "Mots de passe"
+check = "https"
+target = "https://vault.lan"
+
+[[services]]
+name = "Grafana"
+url = "http://grafana.lan:3000"
+icon = "📊"
+group = "Supervision"
+description = "Tableaux de bord"
+check = "http"
+target = "http://grafana.lan:3000/api/health"
+
+# Un simple point de controle, sans tuile : visible dans Surveillance.
 [[checks]]
-name = "Routeur"
+name = "Passerelle"
 kind = "tcp"
 host = "192.168.1.1"
 port = 443
