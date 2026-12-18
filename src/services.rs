@@ -117,6 +117,15 @@ impl Probe {
         }
     }
 
+    /// The service answers but asks for credentials: it is alive, not broken.
+    fn protected(latency_ms: u64) -> Self {
+        Self {
+            status: "up".to_string(),
+            latency_ms: Some(latency_ms),
+            message: Some("acces protege (401/403)".to_string()),
+        }
+    }
+
     fn down(message: impl Into<String>) -> Self {
         Self {
             status: "down".to_string(),
@@ -175,7 +184,9 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
                     let code = response.status().as_u16();
                     let latency = started.elapsed().as_millis() as u64;
                     let expected = cfg.expect_status.unwrap_or(200);
-                    if code == expected {
+                    if code == 401 || code == 403 {
+                        Probe::protected(latency)
+                    } else if code == expected {
                         Probe::up(latency)
                     } else {
                         Probe {
