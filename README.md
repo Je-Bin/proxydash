@@ -19,6 +19,9 @@ Proxmox, il se lance, ca suffit.
 
 ## Ce que Proxydash fait mieux que Dashy
 
+- **Les vraies icones, sans les configurer.** Dashy exige une URL d'image ou une police
+  d'icones par tuile. Proxydash recupere le favicon de chaque application, le sert
+  lui-meme (cache de 12 h) et affiche un monogramme quand l'application n'en expose pas.
 - **Des widgets qui marchent.** Dashy bloque sur CORS quand une application expose une API.
   Proxydash appelle les API depuis le serveur : Nextcloud, Sonarr, Pi-hole, Uptime Kuma,
   Home Assistant... affichent leurs chiffres sans configuration CORS.
@@ -210,6 +213,7 @@ simulee : utile pour voir l'interface avant de Brancher votre labo.
 |---|---|
 | `GET /api/overview` | tout le tableau de bord en une requete |
 | `GET /api/services` | services, etat, latence et widgets |
+| `GET /api/icon?url=...` | favicon d'une application, recupere et mis en cache |
 | `GET /api/nodes` | noeuds Proxmox |
 | `GET /api/guests` | VM et conteneurs |
 | `GET /api/events` | flux SSE (services, taches, etats) |
