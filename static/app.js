@@ -22,6 +22,12 @@
   const state = {
     data: null,
     settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false, refresh: 0 },
+    viewMode: 'grid',
+    visibleServices: [],
+    incidents: [],
+    configWritable: false,
+    configPath: '',
+    configServices: [],
     view: 'apps',
     group: 'all',
     query: '',
@@ -155,6 +161,16 @@
     } catch (err) {
       state.tileOrder = [];
     }
+    try {
+      state.viewMode = localStorage.getItem('proxydash.viewmode') || 'grid';
+    } catch (err) {
+      state.viewMode = 'grid';
+    }
+    try {
+      state.viewMode = localStorage.getItem('proxydash.viewmode') || 'grid';
+    } catch (err) {
+      state.viewMode = 'grid';
+    }
     applySettings();
   }
 
@@ -172,6 +188,20 @@
       /* storage unavailable */
     }
     syncSettingsUi();
+    updateThemeButton();
+  }
+
+  const SUN_ICON =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"></circle><path d="M12 2.4v2.4M12 19.2v2.4M2.4 12h2.4M19.2 12h2.4M5.2 5.2l1.7 1.7M17.1 17.1l1.7 1.7M18.8 5.2l-1.7 1.7M6.9 17.1l-1.7 1.7"></path></svg>';
+  const MOON_ICON =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path></svg>';
+
+  function updateThemeButton() {
+    const button = $('#theme-btn');
+    if (!button) return;
+    const dark = state.settings.theme !== 'light';
+    button.innerHTML = dark ? SUN_ICON : MOON_ICON;
+    button.title = dark ? 'Passer en theme clair' : 'Passer en theme sombre';
   }
 
   function syncSettingsUi() {
@@ -246,6 +276,13 @@
     const items = [];
     const down = services.filter((service) => service.status === 'down').length;
     items.push(navItem('all', '🗂', 'Toutes les applications', services.length, down ? 'ko' : 'ok'));
+    const openIncidents = (state.incidents || []).filter((incident) => !incident.end).length;
+    items.push(
+      navItem('incidents', '⚑', 'Incidents', (state.incidents || []).length, openIncidents ? 'ko' : 'ok'),
+    );
+    if (state.configWritable) {
+      items.push(navItem('manage', '⚙', 'Gerer les applications', services.length));
+    }
     items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
     if (down) items.push(navItem('problems', '⚠', 'Problèmes', down, 'ko'));
     items.push('<div class="nav-sep">Categories</div>');
@@ -319,13 +356,19 @@
     const update = service.update_available
       ? '<span class="version update">↑ MAJ</span>'
       : '';
+    const homeAssistant =
+      service.ha_problems === null || service.ha_problems === undefined
+        ? ''
+        : service.ha_problems > 0
+          ? '<span class="version danger">' + service.ha_problems + ' erreurs</span>'
+          : '<span class="version ok">' + (service.ha_entities || 0) + ' objets OK</span>';
 
     return `
-      <article class="tile" draggable="true" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}">
+      <article class="tile" draggable="true" tabindex="0" role="link" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}" aria-label="${escapeHtml(service.name)}">
         <div class="tile-icon">${image}<span class="tile-glyph">${escapeHtml(fallback)}</span></div>
         <div class="tile-body">
           <div class="tile-title">
-            <h3>${escapeHtml(service.name)}</h3>${version}${update}
+            <h3>${escapeHtml(service.name)}</h3>${version}${update}${homeAssistant}
           </div>
           <p>${escapeHtml(service.description || service.group || '')}</p>
         </div>
@@ -338,9 +381,9 @@
           <span>${latency}</span>
           <span>${uptime}</span>
           ${sparkline(service.history || [], 'tile-spark')}
+          <button class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="Ajouter aux favoris" aria-label="Ajouter aux favoris">${(favorite ? '★' : '☆')}</button>
           <span class="tile-open">Ouvrir ↗</span>
         </div>
-        <button class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="Favori">${(favorite ? '★' : '☆')}</button>
       </article>
     `;
   }
@@ -370,6 +413,14 @@
       if (ia === -1) return 1;
       if (ib === -1) return -1;
       return ia - ib;
+    });
+
+    state.visibleServices = list;
+    const gridMode = state.viewMode !== 'list';
+    $('#apps-groups').hidden = !gridMode;
+    $('#apps-list').hidden = gridMode;
+    $$('#view-mode button').forEach((button) => {
+      button.classList.toggle('active', button.dataset.view === state.viewMode);
     });
 
     const holder = $('#apps-groups');
@@ -404,6 +455,31 @@
         image.style.display = 'none';
       });
     });
+
+    if (!gridMode) {
+      $('#apps-list').innerHTML = list.length
+        ? list
+            .map((service) => {
+              const dot =
+                service.status === 'up' ? 'ok' : service.status === 'down' ? 'ko' : 'warn';
+              const version = service.version ? 'v' + service.version : '—';
+              const update = service.update_available ? ' <span class="version update">MAJ</span>' : '';
+              return (
+                '<div class="compact-row" data-name="' + escapeHtml(service.name) + '">' +
+                '<span class="dot ' + dot + '"></span>' +
+                '<span class="name">' + escapeHtml(service.name) +
+                '<small>' + escapeHtml(service.group || '') + '</small></span>' +
+                '<span class="num">' + escapeHtml(service.description || '') + '</span>' +
+                '<span class="num">' + (service.latency_ms === null || service.latency_ms === undefined ? '—' : service.latency_ms + ' ms') + '</span>' +
+                '<span class="num">' + (service.uptime_pct === null || service.uptime_pct === undefined ? '—' : service.uptime_pct.toFixed(1) + ' %') + '</span>' +
+                '<span class="num">' + version + update + '</span>' +
+                '<span class="num">' + (service.url ? escapeHtml(service.url.replace(/^https?:\/\//, '')) : '—') + '</span>' +
+                '</div>'
+              );
+            })
+            .join('')
+        : '<p class="empty">Aucune application ne correspond a ce filtre.</p>';
+    }
 
     $('#apps-title').textContent =
       state.group === 'fav'
@@ -630,7 +706,10 @@
     if (!data) return;
 
     $('#brand-title').textContent = data.server.title || 'Proxydash';
-    $('#cluster-chip').textContent = data.cluster.name || 'standalone';
+    $('#cluster-chip').textContent =
+      data.server.proxmox === false
+        ? (data.totals ? data.totals.services || 0 : 0) + ' applications'
+        : data.cluster.name || 'cluster';
     $('#demo-chip').hidden = !data.server.demo;
 
     renderNav();
@@ -648,6 +727,10 @@
     if (group !== undefined) state.group = group;
     $('#view-apps').hidden = view !== 'apps';
     $('#view-proxmox').hidden = view !== 'proxmox';
+    $('#view-incidents').hidden = view !== 'incidents';
+    $('#view-manage').hidden = view !== 'manage';
+    if (view === 'incidents') loadIncidents();
+    if (view === 'manage') loadManage();
     render();
   }
 
@@ -667,6 +750,14 @@
       setLive('ok', 'en direct');
       render();
       schedulePoll();
+      fetch('/api/incidents')
+        .then((answer) => answer.json())
+        .then((incidents) => {
+          state.incidents = Array.isArray(incidents) ? incidents : [];
+          renderNav();
+          if (state.view === 'incidents') renderIncidents();
+        })
+        .catch(() => {});
     } catch (err) {
       setLive('ko', 'hors ligne');
       toast('ko', 'Connexion au serveur perdue', err.message);
@@ -777,6 +868,8 @@
         .join('') +
       '</div>' +
       (widgets ? '<h4 class="drawer-sub">Donnees en direct</h4><div class="detail-grid">' + widgets + '</div>' : '') +
+      '<h4 class="drawer-sub">Disponibilite sur 7 jours</h4>' + heatmap(service.buckets || [], 168) +
+      '<h4 class="drawer-sub">Disponibilite sur 24 heures</h4>' + heatmap(service.buckets || [], 24) +
       message +
       '<div class="spark-box"><small>Disponibilite</small>' + sparkline(service.history || []) + '</div>';
 
@@ -1199,6 +1292,10 @@
         const id = navButton.dataset.nav;
         if (id === 'proxmox') {
           switchView('proxmox');
+        } else if (id === 'incidents') {
+          switchView('incidents');
+        } else if (id === 'manage') {
+          switchView('manage');
         } else {
           switchView('apps', id);
         }
@@ -1259,9 +1356,31 @@
       const token = $('#set-token');
       if (token) token.value = sessionStorage.getItem(TOKEN_KEY) || '';
     });
+    $('#settings-close').addEventListener('click', () => {
+      $('#settings').hidden = true;
+    });
+    $('#palette-close').addEventListener('click', closePalette);
+    $('#palette').addEventListener('click', (event) => {
+      if (event.target.id === 'palette') closePalette();
+    });
+    $('#settings').addEventListener('click', (event) => {
+      if (event.target.id === 'settings') $('#settings').hidden = true;
+    });
 
     $('#apps-search').addEventListener('input', (event) => {
       state.query = event.target.value;
+      renderApps();
+    });
+
+    $('#view-mode').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-view]');
+      if (!button) return;
+      state.viewMode = button.dataset.view;
+      try {
+        localStorage.setItem('proxydash.viewmode', state.viewMode);
+      } catch (err) {
+        /* storage unavailable */
+      }
       renderApps();
     });
 
@@ -1345,6 +1464,16 @@
     });
 
     document.addEventListener('keydown', (event) => {
+      const tile = event.target.closest && event.target.closest('.tile');
+      if (tile && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        const url = tile.dataset.url;
+        if (url) {
+          window.open(url, '_blank', 'noopener');
+        }
+        return;
+      }
+
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         openPalette();
@@ -1368,6 +1497,67 @@
 
     setupDragAndDrop();
     setupTileDragAndDrop();
+    /* gestion des applications */
+    $('#manage-add').addEventListener('click', () => openServiceForm(null));
+    $('#manage-list').addEventListener('click', (event) => {
+      const edit = event.target.closest('[data-edit]');
+      if (edit) {
+        const name = edit.dataset.edit;
+        const service = (state.configServices || []).find((item) => item.name === name);
+        openServiceForm(service || { name: name });
+        return;
+      }
+      const remove = event.target.closest('[data-del]');
+      if (remove) deleteService(remove.dataset.del);
+    });
+    $('#form-close').addEventListener('click', () => {
+      $('#service-form').hidden = true;
+    });
+    $('#form-cancel').addEventListener('click', () => {
+      $('#service-form').hidden = true;
+    });
+    $('#service-form').addEventListener('click', (event) => {
+      if (event.target.id === 'service-form') $('#service-form').hidden = true;
+    });
+    $('#form-save').addEventListener('click', saveServiceForm);
+
+    /* raccourcis clavier */
+    let pendingKey = null;
+    document.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+
+      if (pendingKey === 'g') {
+        pendingKey = null;
+        if (key === 'a') switchView('apps', 'all');
+        else if (key === 'p') switchView('proxmox');
+        else if (key === 'i') switchView('incidents');
+        else if (key === 'm') switchView('manage');
+        return;
+      }
+      if (key === 'g') {
+        pendingKey = 'g';
+        window.setTimeout(() => {
+          pendingKey = null;
+        }, 1200);
+        return;
+      }
+      if (key === 't') {
+        state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+        applySettings();
+        return;
+      }
+      if (key === 'r') {
+        refresh();
+        return;
+      }
+      if (key === '?' || (key === '/' && event.shiftKey)) {
+        $('#settings').hidden = false;
+        return;
+      }
+    });
   }
 
   function highlightPalette() {
@@ -1377,12 +1567,223 @@
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
   }
 
+
+  /* ---------------- incidents ---------------- */
+
+  async function loadIncidents() {
+    try {
+      const response = await fetch('/api/incidents');
+      const incidents = await response.json();
+      state.incidents = Array.isArray(incidents) ? incidents : [];
+    } catch (err) {
+      state.incidents = [];
+    }
+    renderIncidents();
+  }
+
+  function renderIncidents() {
+    const list = state.incidents.slice().sort((a, b) => b.start - a.start);
+    const open = list.filter((incident) => !incident.end).length;
+    const totalDown = list.reduce((sum, incident) => sum + (incident.duration || 0), 0);
+    $('#incidents-sub').textContent =
+      list.length + ' incident(s)' + (open ? ' · ' + open + ' en cours' : '') + ' · ' + fmtDuration(totalDown) + ' cumule';
+
+    $('#incidents-list').innerHTML = list.length
+      ? list
+          .map((incident) => {
+            const openIncident = !incident.end;
+            const duration = incident.duration !== null && incident.duration !== undefined ? incident.duration : Math.floor(Date.now() / 1000) - incident.start;
+            return (
+              '<div class="incident' + (openIncident ? ' open' : '') + '">' +
+              '<span class="bar"></span>' +
+              '<div><h4>' + escapeHtml(incident.service) + '</h4>' +
+              '<p>' + (openIncident ? 'Hors ligne depuis ' + fmtAgo(incident.start) : 'De ' + fmtAgo(incident.start) + ' a ' + fmtAgo(incident.end) + ' · ' + fmtDuration(duration)) + '</p></div>' +
+              '<span class="when"><b>' + fmtDuration(duration) + '</b>' + (openIncident ? 'en cours' : 'resolu') + '</span>' +
+              '</div>'
+            );
+          })
+          .join('')
+      : '<p class="empty">Aucun incident enregistre. C’est une bonne nouvelle.</p>';
+  }
+
+  /* ---------------- gestion des applications ---------------- */
+
+  async function loadManage() {
+    const holder = $('#manage-list');
+    try {
+      const response = await fetch('/api/config/services');
+      const services = await response.json();
+      $('#manage-sub').textContent = state.configWritable
+        ? state.configPath
+        : 'configuration non modifiable (' + (state.configPath || 'sans fichier') + ')';
+      holder.innerHTML = (services || []).length
+        ? services
+            .map((service) => {
+              const icon = service.icon && service.icon.indexOf('http') === 0 ? '🔗' : service.icon || '◆';
+              return (
+                '<div class="manage-row" data-name="' + escapeHtml(service.name) + '">' +
+                '<span class="icon">' + escapeHtml(icon) + '</span>' +
+                '<div><h4>' + escapeHtml(service.name) + '</h4>' +
+                '<p>' + escapeHtml(service.group || '') + ' · ' + escapeHtml(service.url || '') + '</p></div>' +
+                '<div class="actions">' +
+                '<button class="act" data-edit="' + escapeHtml(service.name) + '">Modifier</button>' +
+                '<button class="act danger" data-del="' + escapeHtml(service.name) + '">Supprimer</button>' +
+                '</div></div>'
+              );
+            })
+            .join('')
+        : '<p class="empty">Aucune application configuree.</p>';
+    } catch (err) {
+      holder.innerHTML = '<p class="empty">Impossible de lire la configuration.</p>';
+    }
+  }
+
+  function openServiceForm(service) {
+    const editing = service || null;
+    $('#form-title').textContent = editing ? 'Modifier ' + editing.name : 'Nouvelle application';
+    $('#f-name').value = editing ? editing.name : '';
+    $('#f-url').value = editing && editing.url ? editing.url : '';
+    $('#f-icon').value = editing && editing.icon ? editing.icon : '';
+    $('#f-group').value = editing && editing.group ? editing.group : 'Applications';
+    $('#f-description').value = editing && editing.description ? editing.description : '';
+    $('#f-check').value = editing && editing.check ? editing.check : 'http';
+    $('#f-target').value = editing && editing.target ? editing.target : '';
+    $('#f-interval').value = editing && editing.interval_seconds ? editing.interval_seconds : 60;
+    $('#f-version-url').value = editing && editing.version_url ? editing.version_url : '';
+    state.editing = editing ? editing.name : null;
+    $('#service-form').hidden = false;
+    $('#f-name').focus();
+  }
+
+  async function saveServiceForm() {
+    const payload = {
+      name: $('#f-name').value.trim(),
+      url: $('#f-url').value.trim() || null,
+      icon: $('#f-icon').value.trim() || null,
+      group: $('#f-group').value.trim() || 'Applications',
+      description: $('#f-description').value.trim() || null,
+      check: $('#f-check').value,
+      target: $('#f-target').value.trim() || null,
+      interval_seconds: Number($('#f-interval').value) || 60,
+      version_url: $('#f-version-url').value.trim() || null,
+      version_path: null,
+      version_header: null,
+      update_path: null,
+      auth: null,
+      tags: [],
+      widgets: [],
+    };
+    if (!payload.name) {
+      toast('ko', 'Nom manquant', 'Une application a besoin d’un nom.');
+      return;
+    }
+    const url = state.editing
+      ? '/api/config/services/' + encodeURIComponent(state.editing)
+      : '/api/config/services';
+    try {
+      const response = await fetch(url, {
+        method: state.editing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'HTTP ' + response.status);
+      $('#service-form').hidden = true;
+      toast('ok', state.editing ? 'Application modifiee' : 'Application ajoutee', payload.name);
+      state.editing = null;
+      await refresh();
+      loadManage();
+    } catch (err) {
+      toast('ko', 'Echec de l’enregistrement', err.message);
+    }
+  }
+
+  async function deleteService(name) {
+    if (!window.confirm('Supprimer ' + name + ' de la configuration ?')) return;
+    try {
+      const response = await fetch('/api/config/services/' + encodeURIComponent(name), {
+        method: 'DELETE',
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'HTTP ' + response.status);
+      toast('ok', 'Application supprimee', name);
+      await refresh();
+      loadManage();
+    } catch (err) {
+      toast('ko', 'Suppression impossible', err.message);
+    }
+  }
+
+  /* ---------------- heatmap ---------------- */
+
+  function heatmap(buckets, hours) {
+    const data = buckets || [];
+    const now = Math.floor(Date.now() / 1000);
+    const cells = [];
+    for (let index = hours - 1; index >= 0; index -= 1) {
+      const start = now - (index + 1) * 3600;
+      const end = now - index * 3600;
+      let ok = 0;
+      let total = 0;
+      data.forEach((bucket) => {
+        if (bucket.ts >= start && bucket.ts < end) {
+          ok += bucket.ok;
+          total += bucket.total;
+        }
+      });
+      cells.push(total === 0 ? -1 : ok / total);
+    }
+    const rows = [];
+    for (let index = 0; index < cells.length; index += 24) {
+      rows.push(cells.slice(index, index + 24));
+    }
+    const html = rows
+      .map((row) => {
+        const line = row
+          .map((ratio) => {
+            const cls = ratio < 0 ? '' : ratio === 1 ? ' ok' : ratio > 0.5 ? ' partial' : ' ko';
+            return '<span class="heat-cell' + cls + '"></span>';
+          })
+          .join('');
+        return '<div class="heat-row">' + line + '</div>';
+      })
+      .join('');
+    return (
+      '<div class="heatmap">' + html + '</div>' +
+      '<div class="heat-scale">' +
+      '<i class="heat-cell ok"></i> disponible' +
+      '<i class="heat-cell partial"></i> instable' +
+      '<i class="heat-cell ko"></i> indisponible' +
+      '<i class="heat-cell"></i> inconnu' +
+      '</div>'
+    );
+  }
+
   /* ---------------- boot ---------------- */
 
   function boot() {
     loadSettings();
+    if (window.location.pathname === '/kiosk') {
+      document.body.classList.add('kiosk');
+      state.group = 'all';
+    }
+    fetch('/api/config')
+      .then((answer) => answer.json())
+      .then((config) => {
+        state.configWritable = Boolean(config.writable);
+        state.configPath = config.path || '';
+        renderNav();
+      })
+      .catch(() => {});
+    fetch('/api/config/services')
+      .then((answer) => answer.json())
+      .then((services) => {
+        state.configServices = Array.isArray(services) ? services : [];
+      })
+      .catch(() => {});
     buildSwatches();
     syncSettingsUi();
+    updateThemeButton();
     applyOrder();
     bindEvents();
     refresh();
