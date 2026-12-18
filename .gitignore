@@ -1,0 +1,4 @@
+/target
+*.log
+proxydash.toml
+.DS_Store
