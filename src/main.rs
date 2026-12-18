@@ -49,6 +49,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend = if config.proxmox.demo {
         tracing::warn!("demo mode enabled: serving simulated cluster data");
         Backend::demo()
+    } else if config.proxmox.endpoint.is_empty()
+        || config.proxmox.token_id.is_empty()
+        || config.proxmox.secret.is_empty()
+    {
+        tracing::info!("no Proxmox cluster configured: applications only mode");
+        Backend::unavailable()
     } else {
         Backend::live(&config.proxmox)?
     };
