@@ -27,6 +27,8 @@ pub struct AppState {
     pub metrics: Arc<RwLock<HashMap<String, MetricHistory>>>,
     pub services: Arc<RwLock<Vec<ServiceState>>>,
     pub guest_states: Arc<RwLock<HashMap<(String, u64), String>>>,
+    pub icons: crate::icon::IconCache,
+    pub http: reqwest::Client,
     pub events: broadcast::Sender<ServerEvent>,
     pub started_at: DateTime<Utc>,
 }
@@ -95,6 +97,13 @@ impl AppState {
             .map(ServiceState::from_config)
             .collect::<Vec<_>>();
 
+        let http = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
+
         Self {
             config,
             service_configs: Arc::new(service_configs),
@@ -102,6 +111,8 @@ impl AppState {
             metrics: Arc::new(RwLock::new(HashMap::new())),
             services: Arc::new(RwLock::new(services)),
             guest_states: Arc::new(RwLock::new(HashMap::new())),
+            icons: crate::icon::IconCache::new(),
+            http,
             events,
             started_at: Utc::now(),
         }
