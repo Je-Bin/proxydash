@@ -26,12 +26,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(fmt::layer().with_target(false))
         .init();
 
-    let explicit = std::env::args()
-        .nth(1)
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var("PROXYDASH_CONFIG").ok().map(std::path::PathBuf::from));
+    let cli = Cli::parse();
+    if cli.help {
+        print_usage();
+        return Ok(());
+    }
 
-    let config = Config::load(explicit.as_deref())?;
+    let mut config = Config::load(cli.config.as_deref())?;
+    if let Some(host) = cli.host {
+        config.server.host = host;
+    }
+    if let Some(port) = cli.port {
+        config.server.port = port;
+    }
+    if let Some(demo) = cli.demo {
+        config.proxmox.demo = demo;
+    }
+    config.validate()?;
+
     let addr: SocketAddr = format!("{}:{}", config.server.host, config.server.port).parse()?;
 
     let backend = if config.proxmox.demo {
@@ -60,6 +72,81 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+
+/// Command line options.
+#[derive(Debug, Default)]
+struct Cli {
+    config: Option<std::path::PathBuf>,
+    host: Option<String>,
+    port: Option<u16>,
+    demo: Option<bool>,
+    help: bool,
+}
+
+impl Cli {
+    fn parse() -> Cli {
+        let mut cli = Cli::default();
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--config" | "-c" => {
+                    if let Some(value) = args.next() {
+                        cli.config = Some(std::path::PathBuf::from(value));
+                    }
+                }
+                "--host" => {
+                    if let Some(value) = args.next() {
+                        cli.host = Some(value);
+                    }
+                }
+                "--port" => {
+                    if let Some(value) = args.next() {
+                        cli.port = value.parse().ok();
+                    }
+                }
+                "--demo" => cli.demo = Some(true),
+                "--no-demo" => cli.demo = Some(false),
+                "--help" | "-h" => cli.help = true,
+                other if other.starts_with("--config=") => {
+                    cli.config = Some(std::path::PathBuf::from(&other[9..]))
+                }
+                other if other.starts_with("--host=") => cli.host = Some(other[7..].to_string()),
+                other if other.starts_with("--port=") => cli.port = other[7..].parse().ok(),
+                other if other.starts_with('-') => {}
+                other => {
+                    if cli.config.is_none() {
+                        cli.config = Some(std::path::PathBuf::from(other));
+                    }
+                }
+            }
+        }
+        cli
+    }
+}
+
+fn print_usage() {
+    println!(
+        "proxydash {} — dashboard Proxmox VE
+
+Usage:
+  proxydash [options] [config.toml]
+
+Options:
+  -c, --config <path>   Fichier de configuration TOML
+      --host <addr>     Interface d'ecoute (defaut: 0.0.0.0)
+      --port <port>     Port d'ecoute (defaut: 8080)
+      --demo            Force le mode demonstration
+      --no-demo         Force la connexion a un cluster reel
+  -h, --help            Affiche cette aide
+
+Variables d'environnement:
+  PROXYDASH_CONFIG, PROXYDASH_HOST, PROXYDASH_PORT, PROXYDASH_API_TOKEN,
+  PROXYDASH_ENDPOINT, PROXYDASH_TOKEN_ID, PROXYDASH_SECRET, PROXYDASH_DEMO,
+  PROXYDASH_VERIFY_TLS",
+        env!("CARGO_PKG_VERSION")
+    );
 }
 
 async fn shutdown_signal() {
