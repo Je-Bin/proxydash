@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Utc;
@@ -19,20 +21,91 @@ use crate::web;
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/api/overview", get(overview))
+        .route("/api/services", get(services_endpoint))
         .route("/api/nodes", get(nodes_endpoint))
         .route("/api/guests", get(guests_endpoint))
-        .route("/api/checks", get(checks_endpoint))
         .route("/api/health", get(health))
         .route("/api/events", get(events_stream))
         .route("/api/nodes/{node}/journal", get(journal_endpoint))
         .route("/api/guests/{kind}/{vmid}/config", get(guest_config))
         .route("/api/guests/{kind}/{vmid}/{action}", post(guest_action));
 
-    Router::new()
+    let protected = Router::new()
         .merge(web::routes().layer(tower_http::compression::CompressionLayer::new()))
         .merge(api)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_basic_auth,
+        ))
         .layer(tower_http::trace::TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state);
+
+    protected
+}
+
+/// Optional HTTP basic authentication for the whole dashboard.
+async fn require_basic_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let auth = match &state.config.server.basic_auth {
+        Some(auth) => auth,
+        None => return next.run(request).await,
+    };
+
+    let expected = format!(
+        "Basic {}",
+        base64_encode(format!("{}:{}", auth.username, auth.password).as_bytes())
+    );
+    let provided = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+
+    if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+        return next.run(request).await;
+    }
+
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, "Basic realm=\"Proxydash\", charset=\"UTF-8\"")],
+        "Authentication required",
+    )
+        .into_response()
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
@@ -81,12 +154,19 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             .collect()
     };
 
-    let checks = {
-        let guard = state.checks.read().await;
-        let mut list: Vec<crate::checks::CheckState> = guard.values().cloned().collect();
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-        list
+    let services = {
+        let guard = state.services.read().await;
+        guard.clone()
     };
+
+    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
+    for service in &services {
+        *groups.entry(service.group.clone()).or_insert(0) += 1;
+    }
+    let groups: Vec<Value> = groups
+        .into_iter()
+        .map(|(name, count)| json!({ "name": name, "count": count }))
+        .collect();
 
     let storage_items: Vec<Value> = storage
         .iter()
@@ -162,6 +242,16 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
     let containers = guests.iter().filter(|g| g.kind == "lxc").count();
 
     let mut alerts: Vec<Value> = Vec::new();
+    for service in &services {
+        if service.status == "down" {
+            alerts.push(json!({
+                "level": "critical",
+                "kind": "service",
+                "target": service.name.clone(),
+                "message": service.message.clone().unwrap_or_default(),
+            }));
+        }
+    }
     for node in &nodes {
         let status = node.status.clone().unwrap_or_default();
         if status != "online" {
@@ -187,16 +277,6 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
                 "kind": "storage",
                 "target": format!("{}/{}", entry.node, entry.storage),
                 "message": format!("stockage a {} %", (fraction * 100.0).round()),
-            }));
-        }
-    }
-    for check in &checks {
-        if check.status == "down" {
-            alerts.push(json!({
-                "level": "critical",
-                "kind": "service",
-                "target": check.name.clone(),
-                "message": check.message.clone().unwrap_or_default(),
             }));
         }
     }
@@ -227,20 +307,32 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             "stopped": stopped,
             "vms": vms,
             "containers": containers,
+            "services": services.len(),
+            "services_up": services.iter().filter(|s| s.status == "up").count(),
+            "services_down": services.iter().filter(|s| s.status == "down").count(),
             "cpu": if online > 0 { cpu_sum / online as f64 } else { 0.0 },
             "mem": if mem_total > 0 { mem_used as f64 / mem_total as f64 } else { 0.0 },
             "disk": if disk_total > 0 { disk_used as f64 / disk_total as f64 } else { 0.0 },
         },
+        "groups": groups,
+        "services": services,
         "nodes": node_items,
         "guests": guests,
         "storage": storage_items,
         "tasks": tasks,
-        "checks": checks,
         "metrics": metrics,
         "alerts": alerts,
     });
 
     Ok(Json(payload))
+}
+
+async fn services_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let services = {
+        let guard = state.services.read().await;
+        guard.clone()
+    };
+    Ok(Json(json!(services)))
 }
 
 async fn nodes_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
@@ -251,16 +343,6 @@ async fn nodes_endpoint(State(state): State<AppState>) -> Result<Json<Value>, Ap
 async fn guests_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let guests = state.backend.guests().await?;
     Ok(Json(json!(guests)))
-}
-
-async fn checks_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let checks = {
-        let guard = state.checks.read().await;
-        let mut list: Vec<crate::checks::CheckState> = guard.values().cloned().collect();
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-        list
-    };
-    Ok(Json(json!(checks)))
 }
 
 async fn journal_endpoint(
