@@ -197,7 +197,6 @@ impl Config {
         };
 
         cfg.apply_env();
-        cfg.validate()?;
         Ok(cfg)
     }
 
@@ -255,7 +254,7 @@ impl Config {
         }
     }
 
-    fn validate(&self) -> Result<(), crate::error::AppError> {
+    pub fn validate(&self) -> Result<(), crate::error::AppError> {
         if self.proxmox.demo {
             return Ok(());
         }
