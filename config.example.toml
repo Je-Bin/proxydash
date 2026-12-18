@@ -29,6 +29,8 @@ port = 8080
 [dashboard]
 title = "Proxydash"
 refresh_seconds = 10
+# Recupere le favicon de chaque application et le sert localement.
+favicons = true
 
 # ---------------------------------------------------------------------
 # Les applications, une par une.
