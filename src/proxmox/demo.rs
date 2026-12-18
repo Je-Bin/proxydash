@@ -264,6 +264,71 @@ impl DemoCluster {
     pub fn action(&self, _node: &str, _kind: &str, _vmid: u64, _action: &str) {}
 }
 
+
+/// A realistic self hosted stack, used when the dashboard runs in demo mode.
+pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
+    use crate::config::{ServiceConfig, WidgetConfig};
+
+    fn service(
+        name: &str,
+        icon: &str,
+        group: &str,
+        host: &str,
+        description: &str,
+        widgets: Vec<(&str, &str, &str)>,
+    ) -> ServiceConfig {
+        ServiceConfig {
+            name: name.to_string(),
+            url: Some(format!("https://{host}")),
+            icon: Some(icon.to_string()),
+            group: group.to_string(),
+            description: Some(description.to_string()),
+            tags: Vec::new(),
+            check: Some("http".to_string()),
+            target: Some(format!("https://{host}")),
+            interval_seconds: 60,
+            expect_status: None,
+            timeout_ms: 5000,
+            widgets: widgets
+                .into_iter()
+                .map(|(label, path, unit)| WidgetConfig {
+                    label: label.to_string(),
+                    url: format!("https://{host}/api"),
+                    json_path: Some(path.to_string()),
+                    unit: Some(unit.to_string()),
+                    header: None,
+                    interval_seconds: 120,
+                    timeout_ms: 5000,
+                })
+                .collect(),
+        }
+    }
+
+    vec![
+        service("Nextcloud", "☁️", "Stockage", "nextcloud.lan", "Fichiers, agenda et contacts", vec![("Fichiers", "ocs.data.meta.files_count", "")]),
+        service("Immich", "📷", "Stockage", "immich.lan", "Photos et videos", vec![("Photos", "photos.length", "")]),
+        service("Syncthing", "🔄", "Stockage", "sync.lan", "Synchronisation de fichiers", vec![("Dossiers", "folders.length", "")]),
+        service("Jellyfin", "🎬", "Multimedia", "jellyfin.lan", "Films et series", vec![("Sessions", "data.count", "")]),
+        service("Plex", "🎞️", "Multimedia", "plex.lan", "Mediatheque", vec![("Bibliotheque", "size", "")]),
+        service("Audiobookshelf", "🎧", "Multimedia", "abs.lan", "Livres audio", vec![]),
+        service("Sonarr", "📺", "Gestion", "sonarr.lan", "Series TV", vec![("Fileurs", "totalRecords", "")]),
+        service("Radarr", "🎬", "Gestion", "radarr.lan", "Films", vec![("Fileurs", "totalRecords", "")]),
+        service("Mealie", "🍳", "Gestion", "mealie.lan", "Recettes et listes de courses", vec![("Recettes", "length", "")]),
+        service("Paperless", "📄", "Gestion", "paperless.lan", "Documentations", vec![("Documents", "count", "")]),
+        service("Pi-hole", "🕳️", "Reseau", "pi.hole.lan", "DNS et bloqueur de pub", vec![("Requetes", "queries.total", "")]),
+        service("AdGuard Home", "🛡️", "Reseau", "adguard.lan", "DNS et bloqueur", vec![("Requetes", "queries", "")]),
+        service("Nginx Proxy Manager", "🌐", "Reseau", "npm.lan", "Reverse proxy et certificats", vec![]),
+        service("Traefik", "🚦", "Reseau", "traefik.lan", "Routage dynamique", vec![]),
+        service("WireGuard", "🔐", "Reseau", "vpn.lan", "Acces distant", vec![]),
+        service("Home Assistant", "🏠", "Domotique", "home.lan", "Maison connectee", vec![("Entites", "length", "")]),
+        service("Vaultwarden", "🔑", "Outils", "vault.lan", "Mots de passe", vec![]),
+        service("Portainer", "🐳", "Outils", "portainer.lan", "Conteneurs Docker", vec![("Conteneurs", "containers.length", "")]),
+        service("n8n", "⚡", "Outils", "n8n.lan", "Automatisations", vec![]),
+        service("Grafana", "📊", "Supervision", "grafana.lan", "Tableaux de bord", vec![]),
+        service("Uptime Kuma", "💚", "Supervision", "kuma.lan", "Sondes de disponibilite", vec![]),
+    ]
+}
+
 impl Default for DemoCluster {
     fn default() -> Self {
         Self::new()
