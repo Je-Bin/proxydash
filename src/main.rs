@@ -1,8 +1,8 @@
 mod api;
-mod checks;
 mod config;
 mod error;
 mod proxmox;
+mod services;
 mod state;
 mod web;
 
@@ -58,7 +58,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(state.clone().spawn_metrics_collector());
     tokio::spawn(state.clone().spawn_guest_watcher());
     tokio::spawn(state.clone().spawn_task_watcher());
-    checks::spawn_monitor(state.clone());
+    services::spawn_monitor(state.clone());
 
     let app = api::router(state);
     let listener = TcpListener::bind(addr).await?;
