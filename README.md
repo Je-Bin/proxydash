@@ -130,6 +130,18 @@ utilisez ${PVEVMAdmin${ ou ajoutez une règle ACL ciblée sur les VM concernées
 | ${GET /api/guests/{kind}/{vmid}/config${ | configuration d'une machine |
 | ${POST /api/guests/{kind}/{vmid}/{action}${ | démarrer / stopper / redémarrer |
 
+## Publication automatique des binaires
+
+Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les binaires
+Linux (amd64, arm64, musl) et publie une release a chaque tag `v*`.
+
+Copiez-le vers `.github/workflows/release.yml` et poussez-le :
+
+~~~bash
+mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
+git add .github/workflows/release.yml && git commit -m "ci: release workflow"
+~~~
+
 ## Développement
 
 ~~~bash
