@@ -283,6 +283,7 @@ kbd {
 
 .tile {
   position: relative;
+  overflow: hidden;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas: "icon body" "widgets widgets" "foot foot";
@@ -388,8 +389,13 @@ kbd {
 }
 .tile-foot > span { flex: none; }
 .tile-open { margin-left: auto; opacity: 0; color: var(--accent-2); transition: opacity 0.18s ease; }
-.tile-spark { width: 54px; height: 15px; margin-left: auto; color: var(--ok); flex: none; }
-.tile-spark + .tile-open { margin-left: 0; }
+.tile-foot .tile-spark {
+  width: 54px;
+  height: 15px;
+  margin-left: auto;
+  color: var(--ok);
+  flex: none;
+}
 
 .tile-info {
   width: 20px;
