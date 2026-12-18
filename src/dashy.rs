@@ -136,6 +136,7 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             description,
             tags,
             check,
+            auth: None,
             target,
             interval_seconds: 60,
             expect_status: None,
