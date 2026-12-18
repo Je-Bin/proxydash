@@ -1,4 +1,4 @@
-/* Proxydash — fast, elegant dashboard for Proxmox VE. */
+/* Proxydash — your self hosted services, in one place. */
 (() => {
   'use strict';
 
@@ -8,6 +8,7 @@
   const SETTINGS_KEY = 'proxydash.settings';
   const ORDER_KEY = 'proxydash.order';
   const TOKEN_KEY = 'proxydash.token';
+  const FAV_KEY = 'proxydash.favorites';
 
   const ACCENTS = {
     indigo: ['#6366f1', '#22d3ee'],
@@ -20,9 +21,12 @@
   const state = {
     data: null,
     settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false },
+    view: 'apps',
+    group: 'all',
+    query: '',
+    favorites: [],
     filter: { query: '', status: 'all' },
-    failures: 0,
-    palette: { open: false, index: 0, items: [] },
+    palette: { items: [], index: 0 },
     refreshTimer: null,
     pollTimer: null,
   };
@@ -78,13 +82,6 @@
     return 'il y a ' + Math.floor(delta / 86400) + ' j';
   };
 
-  const tone = (ratio) => {
-    const value = Number(ratio) || 0;
-    if (value >= 0.9) return 'danger';
-    if (value >= 0.75) return 'warn';
-    return 'ok';
-  };
-
   const sparkline = (values, extra) => {
     const data = (values || []).filter((v) => typeof v === 'number');
     if (data.length < 2) {
@@ -136,7 +133,7 @@
     );
   };
 
-  /* ---------------- settings ---------------- */
+  /* ---------------- settings and favorites ---------------- */
 
   function loadSettings() {
     let stored = {};
@@ -146,6 +143,11 @@
       stored = {};
     }
     state.settings = Object.assign(state.settings, stored);
+    try {
+      state.favorites = JSON.parse(localStorage.getItem(FAV_KEY) || '[]') || [];
+    } catch (err) {
+      state.favorites = [];
+    }
     applySettings();
   }
 
@@ -166,27 +168,16 @@
   }
 
   function syncSettingsUi() {
-    const themeSeg = $('#set-theme');
-    if (themeSeg) {
-      $$('button', themeSeg).forEach((button) => {
-        button.classList.toggle('active', button.dataset.value === state.settings.theme);
+    const setActive = (selector, value) => {
+      const holder = $(selector);
+      if (!holder) return;
+      $$('button', holder).forEach((button) => {
+        button.classList.toggle('active', button.dataset.value === value);
       });
-    }
-    const densitySeg = $('#set-density');
-    if (densitySeg) {
-      $$('button', densitySeg).forEach((button) => {
-        button.classList.toggle('active', button.dataset.value === state.settings.density);
-      });
-    }
-    const notifSeg = $('#set-notifications');
-    if (notifSeg) {
-      $$('button', notifSeg).forEach((button) => {
-        button.classList.toggle(
-          'active',
-          (button.dataset.value === 'on') === Boolean(state.settings.notifications),
-        );
-      });
-    }
+    };
+    setActive('#set-theme', state.settings.theme);
+    setActive('#set-density', state.settings.density);
+    setActive('#set-notifications', state.settings.notifications ? 'on' : 'off');
     const swatches = $('#set-accent');
     if (swatches) {
       $$('.swatch', swatches).forEach((button) => {
@@ -207,27 +198,158 @@
       .join('');
   }
 
-  /* ---------------- rendering ---------------- */
+  function toggleFavorite(name) {
+    const index = state.favorites.indexOf(name);
+    if (index === -1) {
+      state.favorites.push(name);
+    } else {
+      state.favorites.splice(index, 1);
+    }
+    try {
+      localStorage.setItem(FAV_KEY, JSON.stringify(state.favorites));
+    } catch (err) {
+      /* storage unavailable */
+    }
+    render();
+  }
 
-  function render() {
+  /* ---------------- navigation ---------------- */
+
+  function navItem(id, icon, label, count) {
+    const active =
+      (state.view === 'proxmox' && id === 'proxmox') ||
+      (state.view === 'apps' && id === state.group);
+    return (
+      '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + id + '">' +
+      '<span class="ico">' + icon + '</span>' +
+      '<span>' + escapeHtml(label) + '</span>' +
+      '<span class="count">' + (count === undefined ? '' : count) + '</span></button>'
+    );
+  }
+
+  function renderNav() {
     const data = state.data;
     if (!data) return;
+    const services = data.services || [];
+    const groups = data.groups || [];
+    const totals = data.totals || {};
 
-    $('#brand-title').textContent = data.server.title || 'Proxydash';
-    $('#cluster-chip').textContent = data.cluster.name || 'standalone';
-    $('#demo-chip').hidden = !data.server.demo;
+    const items = [];
+    items.push(navItem('all', '🗂', 'Toutes les applications', services.length));
+    items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
+    items.push('<div class="nav-sep">Categories</div>');
+    groups.forEach((group) => {
+      items.push(navItem('group:' + group.name, '◆', group.name, group.count));
+    });
+    items.push('<div class="nav-sep">Infrastructure</div>');
+    items.push(
+      navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
+    );
+    $('#nav').innerHTML = items.join('');
 
-    renderCluster(data);
-    renderNodes(data);
-    renderGuests(data);
-    renderStorage(data);
-    renderServices(data);
-    renderTasks(data);
-
-    $('#foot-left').textContent =
-      'Proxydash ' + data.server.version + ' · ' + (data.server.endpoint || 'local');
-    $('#foot-right').textContent = 'Mise a jour ' + fmtClock(Math.floor(Date.now() / 1000));
+    $('#side-services').textContent = totals.services || 0;
+    $('#side-up').textContent = totals.services_up || 0;
+    $('#side-pve').textContent = (totals.online || 0) + ' / ' + (totals.nodes || 0);
+    $('#side-version').textContent = 'Proxydash ' + (data.server.version || '');
   }
+
+  /* ---------------- application tiles ---------------- */
+
+  function renderTile(service) {
+    const status = service.status || 'pending';
+    const dotClass =
+      status === 'up' ? 'ok' : status === 'down' ? 'ko' : status === 'none' ? 'idle' : 'warn';
+    const widgets = (service.widgets || [])
+      .map((widget) => {
+        if (widget.error) {
+          return '<span class="widget err">' + escapeHtml(widget.label) + ': ' + escapeHtml(widget.error) + '</span>';
+        }
+        const value =
+          widget.value === null || widget.value === undefined ? '—' : escapeHtml(widget.value);
+        const unit = widget.unit ? ' ' + escapeHtml(widget.unit) : '';
+        return '<span class="widget"><b>' + value + unit + '</b><span>' + escapeHtml(widget.label) + '</span></span>';
+      })
+      .join('');
+    const favorite = state.favorites.indexOf(service.name) !== -1;
+    const latency =
+      service.latency_ms === null || service.latency_ms === undefined ? '—' : service.latency_ms + ' ms';
+    const uptime =
+      service.uptime_pct === null || service.uptime_pct === undefined
+        ? '—'
+        : service.uptime_pct.toFixed(1) + ' %';
+
+    return `
+      <article class="tile" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}">
+        <div class="tile-icon">${escapeHtml(service.icon || '◆')}</div>
+        <div class="tile-body">
+          <h3>${escapeHtml(service.name)}</h3>
+          <p>${escapeHtml(service.description || service.group || '')}</p>
+        </div>
+        <div class="tile-status">
+          <span class="dot ${dotClass}"></span>
+          <button class="tile-info" data-info="${escapeHtml(service.name)}" title="Details">i</button>
+        </div>
+        <div class="tile-widgets">${widgets}</div>
+        <div class="tile-foot">
+          <span>${latency}</span>
+          <span>${uptime}</span>
+          <span class="tile-open">Ouvrir ↗</span>
+        </div>
+        <button class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="Favori">${(favorite ? '★' : '☆')}</button>
+      </article>
+    `;
+  }
+
+  function renderApps() {
+    const data = state.data;
+    if (!data) return;
+    const services = data.services || [];
+    const query = state.query.trim().toLowerCase();
+
+    const list = services.filter((service) => {
+      if (state.group === 'fav' && state.favorites.indexOf(service.name) === -1) return false;
+      if (state.group.indexOf('group:') === 0 && service.group !== state.group.slice(6)) return false;
+      if (!query) return true;
+      const haystack = [service.name, service.description, service.group, (service.tags || []).join(' ')]
+        .join(' ')
+        .toLowerCase();
+      return haystack.indexOf(query) !== -1;
+    });
+
+    const holder = $('#apps-groups');
+    if (!list.length) {
+      holder.innerHTML = '<p class="empty">Aucune application ne correspond a ce filtre.</p>';
+    } else if (state.group === 'all' || state.group === 'fav') {
+      const byGroup = {};
+      list.forEach((service) => {
+        if (!byGroup[service.group]) byGroup[service.group] = [];
+        byGroup[service.group].push(service);
+      });
+      holder.innerHTML = Object.keys(byGroup)
+        .map(
+          (group) =>
+            '<section class="group"><div class="group-head"><h3>' + escapeHtml(group) +
+            '</h3><div class="rule"></div><span class="view-sub">' + byGroup[group].length +
+            '</span></div><div class="tile-grid">' +
+            byGroup[group].map(renderTile).join('') + '</div></section>',
+        )
+        .join('');
+    } else {
+      holder.innerHTML = '<div class="tile-grid">' + list.map(renderTile).join('') + '</div>';
+    }
+
+    $('#apps-title').textContent =
+      state.group === 'fav'
+        ? 'Favoris'
+        : state.group.indexOf('group:') === 0
+          ? state.group.slice(6)
+          : 'Applications';
+    $('#apps-sub').textContent =
+      list.length + ' / ' + services.length + ' applications · ' +
+      (data.totals ? data.totals.services_down || 0 : 0) + ' en panne';
+  }
+
+  /* ---------------- proxmox view ---------------- */
 
   function renderCluster(data) {
     const totals = data.totals || {};
@@ -265,6 +387,13 @@
       .join('');
   }
 
+  const tone = (ratio) => {
+    const value = Number(ratio) || 0;
+    if (value >= 0.9) return 'danger';
+    if (value >= 0.75) return 'warn';
+    return 'ok';
+  };
+
   function renderNodes(data) {
     const nodes = data.nodes || [];
     const metrics = data.metrics || {};
@@ -279,7 +408,7 @@
         const load = (node.loadavg || [])[0] || 0;
         const stateClass = node.status === 'online' ? 'ok' : 'ko';
         return `
-          <article class="node" data-node="${node.node}">
+          <article class="node" data-node="${escapeHtml(node.node)}">
             <div class="node-head">
               <span class="dot ${stateClass}"></span>
               <h3>${escapeHtml(node.node)}</h3>
@@ -325,7 +454,8 @@
       ? list
           .map((guest) => {
             const running = guest.status === 'running';
-            const statusClass = guest.status === 'running' ? 'running' : guest.status === 'stopped' ? 'stopped' : 'unknown';
+            const statusClass =
+              guest.status === 'running' ? 'running' : guest.status === 'stopped' ? 'stopped' : 'unknown';
             const mem = guest.maxmem ? guest.mem / guest.maxmem : 0;
             const disk = guest.maxdisk ? guest.disk / guest.maxdisk : 0;
             const actions = running
@@ -333,14 +463,13 @@
                 '<button class="act" data-act="reboot">Redemarrer</button>' +
                 '<button class="act danger" data-act="stop">Arreter</button>'
               : '<button class="act primary" data-act="start">Demarrer</button>';
-
             return `
               <article class="guest ${(running ? '' : 'offline')}" data-vmid="${guest.vmid}" data-kind="${guest.kind}">
                 <div class="guest-head">
                   <span class="type ${guest.kind}">${(guest.kind === 'lxc' ? 'CT' : 'VM')}</span>
                   <div class="guest-id">
                     <h3>${escapeHtml(guest.name || ('invite ' + guest.vmid))}</h3>
-                    <small>${guest.kind.toUpperCase()} ${guest.vmid} · ${escapeHtml(guest.node)} · ${fmtDuration(guest.uptime)}${guest.tags ? " · " + escapeHtml(guest.tags) : ""}</small>
+                    <small>${guest.kind.toUpperCase()} ${guest.vmid} · ${escapeHtml(guest.node)} · ${fmtDuration(guest.uptime)}</small>
                   </div>
                   <span class="status ${statusClass}">${escapeHtml(guest.status)}</span>
                 </div>
@@ -352,7 +481,7 @@
             `;
           })
           .join('')
-      : '<p class="palette-empty">Aucune machine ne correspond au filtre.</p>';
+      : '<p class="empty">Aucune machine ne correspond au filtre.</p>';
   }
 
   function renderStorage(data) {
@@ -379,36 +508,7 @@
             `;
           })
           .join('')
-      : '<p class="palette-empty">Aucun stockage signale.</p>';
-  }
-
-  function renderServices(data) {
-    const checks = data.checks || [];
-    const down = checks.filter((check) => check.status === 'down').length;
-    $('#services-sub').textContent = checks.length
-      ? checks.length + ' service(s)' + (down ? ' · ' + down + ' en panne' : '')
-      : 'aucun service configure';
-
-    $('#services-list').innerHTML = checks.length
-      ? checks
-          .map((check) => {
-            const isDown = check.status === 'down';
-            return `
-              <div class="svc ${(isDown ? 'down' : '')}">
-                <div class="svc-main">
-                  <h4><span class="dot ${(isDown ? 'ko' : check.status === 'pending' ? 'warn' : 'ok')}"></span>${escapeHtml(check.name)}</h4>
-                  <small>${escapeHtml(check.target || check.kind)}</small>
-                </div>
-                <div class="svc-side">
-                  <span class="latency">${(check.latency_ms === null || check.latency_ms === undefined ? '—' : check.latency_ms + ' ms')}</span>
-                  <span class="latency">${(check.uptime_pct === null || check.uptime_pct === undefined ? '—' : check.uptime_pct.toFixed(1) + ' %')}</span>
-                  ${sparkline(check.history || [])}
-                </div>
-              </div>
-            `;
-          })
-          .join('')
-      : '<p class="palette-empty">Ajoutez des services dans le fichier de configuration.</p>';
+      : '<p class="empty">Aucun stockage signale.</p>';
   }
 
   function renderTasks(data) {
@@ -433,7 +533,44 @@
             `;
           })
           .join('')
-      : '<p class="palette-empty">Aucune tache recente.</p>';
+      : '<p class="empty">Aucune tache recente.</p>';
+  }
+
+  function renderProxmox(data) {
+    renderCluster(data);
+    renderNodes(data);
+    renderGuests(data);
+    renderStorage(data);
+    renderTasks(data);
+    const totals = data.totals || {};
+    $('#pve-sub').textContent =
+      (totals.online || 0) + '/' + (totals.nodes || 0) + ' noeuds · ' +
+      (totals.running || 0) + '/' + (totals.guests || 0) + ' machines actives';
+  }
+
+  /* ---------------- render ---------------- */
+
+  function render() {
+    const data = state.data;
+    if (!data) return;
+
+    $('#brand-title').textContent = data.server.title || 'Proxydash';
+    $('#cluster-chip').textContent = data.cluster.name || 'standalone';
+    $('#demo-chip').hidden = !data.server.demo;
+
+    renderNav();
+    renderApps();
+    if (state.view === 'proxmox') {
+      renderProxmox(data);
+    }
+  }
+
+  function switchView(view, group) {
+    state.view = view;
+    if (group !== undefined) state.group = group;
+    $('#view-apps').hidden = view !== 'apps';
+    $('#view-proxmox').hidden = view !== 'proxmox';
+    render();
   }
 
   /* ---------------- data ---------------- */
@@ -449,14 +586,12 @@
       const response = await fetch('/api/overview', { headers: { Accept: 'application/json' } });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       state.data = await response.json();
-      state.failures = 0;
       setLive('ok', 'en direct');
       render();
       schedulePoll();
     } catch (err) {
-      state.failures += 1;
       setLive('ko', 'hors ligne');
-      if (state.failures === 1) toast('ko', 'Connexion au serveur perdue', err.message);
+      toast('ko', 'Connexion au serveur perdue', err.message);
     }
   }
 
@@ -523,11 +658,58 @@
     }
   }
 
-  async function openDrawer(kind, vmid) {
+  function openServiceDrawer(name) {
+    const service = ((state.data && state.data.services) || []).find((item) => item.name === name);
+    if (!service) return;
+    $('#drawer-title').textContent = service.name;
+    const statusLabel =
+      service.status === 'up' ? 'en ligne' : service.status === 'down' ? 'hors ligne' : service.status;
+    const rows = [
+      ['Groupe', service.group || '—'],
+      ['Etat', statusLabel],
+      ['Latence', service.latency_ms === null || service.latency_ms === undefined ? '—' : service.latency_ms + ' ms'],
+      ['Disponibilite', service.uptime_pct === null || service.uptime_pct === undefined ? '—' : service.uptime_pct.toFixed(1) + ' %'],
+      ['Dernier controle', service.last_check ? fmtAgo(service.last_check) : '—'],
+      ['Adresse', service.url || '—'],
+      ['Sonde', service.status === 'none' ? 'aucune' : service.status],
+      ['Tags', (service.tags || []).join(', ') || '—'],
+    ];
+    const widgets = (service.widgets || [])
+      .map(
+        (widget) =>
+          '<div><span>' + escapeHtml(widget.label) + '</span><span>' +
+          escapeHtml(widget.value === null || widget.value === undefined ? '—' : widget.value) +
+          '</span></div>',
+      )
+      .join('');
+    const message = service.message
+      ? '<p class="alert critical">' + escapeHtml(service.message) + '</p>'
+      : '';
+
+    $('#drawer-body').innerHTML =
+      (service.description ? '<p class="hint">' + escapeHtml(service.description) + '</p>' : '') +
+      '<div class="detail-grid">' +
+      rows
+        .map(
+          (row) =>
+            '<div><span>' + escapeHtml(row[0]) + '</span><span>' + escapeHtml(row[1]) + '</span></div>',
+        )
+        .join('') +
+      '</div>' +
+      (widgets ? '<h4 class="drawer-sub">Donnees en direct</h4><div class="detail-grid">' + widgets + '</div>' : '') +
+      message +
+      '<div class="spark-box"><small>Disponibilite</small>' + sparkline(service.history || []) + '</div>';
+
+    $('#drawer').classList.add('open');
+    $('#drawer').setAttribute('aria-hidden', 'false');
+    $('#scrim').hidden = false;
+  }
+
+  async function openGuestDrawer(kind, vmid) {
     const guest = findGuest(kind, vmid);
     if (!guest) return;
     $('#drawer-title').textContent = guest.name || ('Machine ' + vmid);
-    $('#drawer-body').innerHTML = '<p class="hint">Chargement de la configuration…</p>';
+    $('#drawer-body').innerHTML = '<p class="hint">Chargement de la configuration...</p>';
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
     $('#scrim').hidden = false;
@@ -646,6 +828,15 @@
     const items = [];
     const data = state.data;
     if (!data) return items;
+    (data.services || []).forEach((service) => {
+      items.push({
+        label: service.name,
+        hint: (service.group || '') + ' · ' + (service.description || ''),
+        icon: service.icon || '◆',
+        type: 'service',
+        url: service.url,
+      });
+    });
     (data.guests || []).forEach((guest) => {
       items.push({
         label: guest.name || 'Machine ' + guest.vmid,
@@ -662,14 +853,6 @@
         hint: 'noeud · ' + node.status,
         icon: 'ND',
         type: 'node',
-      });
-    });
-    (data.storage || []).forEach((entry) => {
-      items.push({
-        label: entry.storage,
-        hint: 'stockage · ' + entry.node,
-        icon: 'ST',
-        type: 'storage',
       });
     });
     const needle = query.trim().toLowerCase();
@@ -712,19 +895,24 @@
   function runPaletteItem(item) {
     closePalette();
     if (!item) return;
+    if (item.type === 'service') {
+      if (item.url) {
+        window.open(item.url, '_blank', 'noopener');
+      } else {
+        openServiceDrawer(item.label);
+      }
+      return;
+    }
     if (item.type === 'guest') {
-      openDrawer(item.gkind, item.vmid);
+      openGuestDrawer(item.gkind, item.vmid);
       return;
     }
     if (item.type === 'node') {
-      const node = (state.data.nodes || []).find((entry) => entry.node === item.label);
-      if (node) toast('ok', 'Noeud ' + node.node, 'charge ' + ((node.loadavg || [])[0] || 0));
-      return;
+      openNodeDrawer(item.label);
     }
-    toast('ok', 'Stockage ' + item.label, item.hint);
   }
 
-  /* ---------------- toasts + notifications ---------------- */
+  /* ---------------- toasts and notifications ---------------- */
 
   function toast(kind, title, message) {
     const element = document.createElement('div');
@@ -745,15 +933,15 @@
     if (Notification.permission !== 'granted') return;
     let title = 'Proxydash';
     let body = '';
-    if (payload.kind === 'task') {
+    if (payload.kind === 'service') {
+      title = 'Service ' + payload.status;
+      body = payload.name;
+    } else if (payload.kind === 'task') {
       title = 'Tache terminee';
       body = payload.task_type + ' sur ' + payload.node;
     } else if (payload.kind === 'guest') {
       title = 'Machine ' + payload.status;
       body = payload.name + ' sur ' + payload.node;
-    } else if (payload.kind === 'check') {
-      title = 'Service ' + payload.status;
-      body = payload.name;
     }
     try {
       new Notification(title, { body: body, icon: '/favicon.svg' });
@@ -775,14 +963,19 @@
         return;
       }
       if (!payload || !payload.kind) return;
-      if (payload.kind === 'task') {
+      if (payload.kind === 'service') {
+        toast(
+          payload.status === 'up' ? 'ok' : 'ko',
+          'Service ' + payload.status,
+          payload.name + (payload.latency_ms ? ' · ' + payload.latency_ms + ' ms' : ''),
+        );
+        scheduleRefresh(600);
+      } else if (payload.kind === 'task') {
         toast('ok', 'Tache terminee', payload.task_type + ' · ' + payload.node);
         scheduleRefresh(600);
       } else if (payload.kind === 'guest') {
         toast('warn', 'Etat modifie', payload.name + ' → ' + payload.status);
         scheduleRefresh(600);
-      } else if (payload.kind === 'check') {
-        toast(payload.status === 'up' ? 'ok' : 'ko', 'Service ' + payload.status, payload.name);
       }
       notify(payload);
     });
@@ -793,7 +986,7 @@
   /* ---------------- layout order ---------------- */
 
   function saveOrder() {
-    const order = $$('.card', $('#grid')).map((card) => card.dataset.section);
+    const order = $$('.card', $('#view-proxmox .grid')).map((card) => card.dataset.section);
     try {
       localStorage.setItem(ORDER_KEY, JSON.stringify(order));
     } catch (err) {
@@ -808,7 +1001,7 @@
     } catch (err) {
       order = [];
     }
-    const grid = $('#grid');
+    const grid = $('#view-proxmox .grid');
     order.forEach((section) => {
       const card = grid.querySelector('[data-section="' + section + '"]');
       if (card) grid.appendChild(card);
@@ -816,7 +1009,7 @@
   }
 
   function setupDragAndDrop() {
-    const grid = $('#grid');
+    const grid = $('#view-proxmox .grid');
     let dragged = null;
 
     grid.addEventListener('dragstart', (event) => {
@@ -842,11 +1035,6 @@
       $$('.card', grid).forEach((card) => card.classList.toggle('drop-target', card === target));
     });
 
-    grid.addEventListener('dragleave', (event) => {
-      const target = event.target.closest('.card');
-      if (target) target.classList.remove('drop-target');
-    });
-
     grid.addEventListener('drop', (event) => {
       event.preventDefault();
       const target = event.target.closest('.card');
@@ -866,6 +1054,42 @@
 
   function bindEvents() {
     document.addEventListener('click', (event) => {
+      const favButton = event.target.closest('[data-fav]');
+      if (favButton) {
+        event.stopPropagation();
+        toggleFavorite(favButton.dataset.fav);
+        return;
+      }
+
+      const infoButton = event.target.closest('[data-info]');
+      if (infoButton) {
+        event.stopPropagation();
+        openServiceDrawer(infoButton.dataset.info);
+        return;
+      }
+
+      const navButton = event.target.closest('[data-nav]');
+      if (navButton) {
+        const id = navButton.dataset.nav;
+        if (id === 'proxmox') {
+          switchView('proxmox');
+        } else {
+          switchView('apps', id);
+        }
+        return;
+      }
+
+      const tile = event.target.closest('.tile');
+      if (tile) {
+        const url = tile.dataset.url;
+        if (url) {
+          window.open(url, '_blank', 'noopener');
+        } else {
+          openServiceDrawer(tile.dataset.name);
+        }
+        return;
+      }
+
       const actionButton = event.target.closest('button[data-act]');
       if (actionButton) {
         event.stopPropagation();
@@ -884,7 +1108,7 @@
 
       const guestCard = event.target.closest('.guest');
       if (guestCard) {
-        openDrawer(guestCard.dataset.kind, Number(guestCard.dataset.vmid));
+        openGuestDrawer(guestCard.dataset.kind, Number(guestCard.dataset.vmid));
         return;
       }
 
@@ -910,6 +1134,24 @@
       if (token) token.value = sessionStorage.getItem(TOKEN_KEY) || '';
     });
 
+    $('#apps-search').addEventListener('input', (event) => {
+      state.query = event.target.value;
+      renderApps();
+    });
+
+    $('#guest-search').addEventListener('input', (event) => {
+      state.filter.query = event.target.value;
+      if (state.data) renderGuests(state.data);
+    });
+
+    $('#guest-seg').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-status]');
+      if (!button) return;
+      state.filter.status = button.dataset.status;
+      $$('#guest-seg button').forEach((item) => item.classList.toggle('active', item === button));
+      if (state.data) renderGuests(state.data);
+    });
+
     $('#palette-input').addEventListener('input', (event) => renderPalette(event.target.value));
     $('#palette-input').addEventListener('keydown', (event) => {
       if (event.key === 'ArrowDown') {
@@ -926,19 +1168,6 @@
       } else if (event.key === 'Escape') {
         closePalette();
       }
-    });
-
-    $('#guest-search').addEventListener('input', (event) => {
-      state.filter.query = event.target.value;
-      if (state.data) renderGuests(state.data);
-    });
-
-    $('#guest-seg').addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-status]');
-      if (!button) return;
-      state.filter.status = button.dataset.status;
-      $$('#guest-seg button').forEach((item) => item.classList.toggle('active', item === button));
-      if (state.data) renderGuests(state.data);
     });
 
     $('#set-theme').addEventListener('click', (event) => {
@@ -995,7 +1224,11 @@
       }
       if (event.key === '/' && document.activeElement.tagName !== 'INPUT') {
         event.preventDefault();
-        $('#guest-search').focus();
+        if (state.view === 'apps') {
+          $('#apps-search').focus();
+        } else {
+          $('#guest-search').focus();
+        }
       }
     });
 
