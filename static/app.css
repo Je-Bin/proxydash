@@ -227,8 +227,11 @@ kbd {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
-.nav-item .ico { width: 16px; text-align: center; font-size: 14px; }
+.nav-item .ico { width: 16px; text-align: center; font-size: 14px; flex: none; }
+.nav-item > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-item .count { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nav-item .dot { margin-left: auto; }
+.nav-item .dot + .count { margin-left: 8px; }
 .nav-sep { margin: 10px 4px 4px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); opacity: 0.7; }
 
 .side-foot {
@@ -381,8 +384,12 @@ kbd {
   font-size: 10.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.tile-foot > span { flex: none; }
 .tile-open { margin-left: auto; opacity: 0; color: var(--accent-2); transition: opacity 0.18s ease; }
+.tile-spark { width: 54px; height: 15px; margin-left: auto; color: var(--ok); flex: none; }
+.tile-spark + .tile-open { margin-left: 0; }
 
 .tile-info {
   width: 20px;
