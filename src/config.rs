@@ -64,6 +64,9 @@ pub struct Config {
     /// Simple monitored endpoints without a tile, kept for compatibility.
     #[serde(default)]
     pub checks: Vec<CheckConfig>,
+    /// Webhook used to send the notifications.
+    #[serde(default)]
+    pub notify: crate::notify::NotifyConfig,
     /// File the configuration was read from, when there is one.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
@@ -77,6 +80,7 @@ impl Default for Config {
             dashboard: DashboardConfig::default(),
             services: Vec::new(),
             checks: Vec::new(),
+            notify: crate::notify::NotifyConfig::default(),
             source_path: None,
         }
     }
@@ -201,6 +205,14 @@ pub struct ServiceConfig {
     /// default.
     #[serde(default)]
     pub update_path: Option<String>,
+    /// Base URL of a Home Assistant instance, for example
+    /// "http://homeassistant.lan:8123". The dashboard then counts the objects
+    /// in trouble and shows it on the tile.
+    #[serde(default)]
+    pub ha_url: Option<String>,
+    /// Long lived access token of the Home Assistant instance.
+    #[serde(default)]
+    pub ha_token: Option<String>,
     /// Probe target: url for http, host:port for tcp, host for dns.
     #[serde(default)]
     pub target: Option<String>,
@@ -229,6 +241,8 @@ impl Default for ServiceConfig {
             version_path: None,
             version_header: None,
             update_path: None,
+            ha_url: None,
+            ha_token: None,
             target: None,
             interval_seconds: default_check_interval(),
             expect_status: None,
@@ -337,6 +351,8 @@ impl CheckConfig {
             version_path: None,
             version_header: None,
             update_path: None,
+            ha_url: None,
+            ha_token: None,
             target: Some(target),
             interval_seconds: self.interval_seconds,
             expect_status: self.expect_status,
