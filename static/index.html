@@ -6,6 +6,9 @@
 <meta name="color-scheme" content="dark light">
 <title>Proxydash</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Proxydash">
 <link rel="stylesheet" href="/app.css?v=__VERSION__">
 </head>
 <body>
@@ -35,7 +38,7 @@
     <button class="search-btn" id="search-btn" type="button" aria-label="Rechercher">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.6-3.6"></path></svg>
       <span>Rechercher</span>
-      <kbd>⌘K</kbd>
+      <kbd>/</kbd>
     </button>
     <div class="live" id="live" title="Etat de la connexion">
       <i></i><span id="live-label">connexion…</span>
@@ -49,76 +52,91 @@
   </div>
 </header>
 
-<main class="grid" id="grid">
-  <section class="card span-4" data-section="cluster" draggable="true">
-    <header class="card-head">
-      <h2>Cluster</h2>
-      <span class="card-sub" id="cluster-sub"></span>
-      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
-    </header>
-    <div class="gauges" id="cluster-gauges"></div>
-    <div class="kv" id="cluster-kv"></div>
-    <div class="alerts" id="cluster-alerts"></div>
-  </section>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">
+      <div class="side-row"><span>Services</span><b id="side-services">—</b></div>
+      <div class="side-row"><span>Disponibles</span><b id="side-up">—</b></div>
+      <div class="side-row"><span>Proxmox</span><b id="side-pve">—</b></div>
+      <p class="side-version" id="side-version"></p>
+    </div>
+  </aside>
 
-  <section class="card span-8" data-section="nodes" draggable="true">
-    <header class="card-head">
-      <h2>Noeuds</h2>
-      <span class="card-sub" id="nodes-sub"></span>
-      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
-    </header>
-    <div class="node-grid" id="nodes-grid"></div>
-  </section>
-
-  <section class="card span-8" data-section="guests" draggable="true">
-    <header class="card-head">
-      <h2>Machines</h2>
-      <span class="card-sub" id="guests-sub"></span>
-      <div class="filters">
-        <input type="search" id="guest-search" placeholder="Filtrer par nom, ID, noeud…" autocomplete="off" spellcheck="false">
-        <div class="seg" id="guest-seg" role="group">
-          <button type="button" data-status="all" class="active">Tous</button>
-          <button type="button" data-status="running">Actives</button>
-          <button type="button" data-status="stopped">Arretees</button>
-        </div>
+  <main class="content">
+    <section class="view" id="view-apps">
+      <div class="view-head">
+        <h2 id="apps-title">Applications</h2>
+        <span class="view-sub" id="apps-sub"></span>
+        <input type="search" id="apps-search" placeholder="Filtrer les applications…" autocomplete="off" spellcheck="false">
       </div>
-      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
-    </header>
-    <div class="guest-grid" id="guests-grid"></div>
-  </section>
+      <div id="apps-groups"></div>
+    </section>
 
-  <section class="card span-4" data-section="storage" draggable="true">
-    <header class="card-head">
-      <h2>Stockage</h2>
-      <span class="card-sub" id="storage-sub"></span>
-      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
-    </header>
-    <div class="storage-list" id="storage-list"></div>
-  </section>
+    <section class="view" id="view-proxmox" hidden>
+      <div class="view-head">
+        <h2>Proxmox VE</h2>
+        <span class="view-sub" id="pve-sub"></span>
+      </div>
+      <div class="grid">
+        <section class="card span-4" data-section="cluster" draggable="true">
+          <header class="card-head">
+            <h2>Cluster</h2>
+            <span class="card-sub" id="cluster-sub"></span>
+            <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+          </header>
+          <div class="gauges" id="cluster-gauges"></div>
+          <div class="kv" id="cluster-kv"></div>
+          <div class="alerts" id="cluster-alerts"></div>
+        </section>
 
-  <section class="card span-6" data-section="services" draggable="true">
-    <header class="card-head">
-      <h2>Services surveilles</h2>
-      <span class="card-sub" id="services-sub"></span>
-      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
-    </header>
-    <div class="svc-list" id="services-list"></div>
-  </section>
+        <section class="card span-8" data-section="nodes" draggable="true">
+          <header class="card-head">
+            <h2>Noeuds</h2>
+            <span class="card-sub" id="nodes-sub"></span>
+            <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+          </header>
+          <div class="node-grid" id="nodes-grid"></div>
+        </section>
 
-  <section class="card span-6" data-section="tasks" draggable="true">
-    <header class="card-head">
-      <h2>Taches recentes</h2>
-      <span class="card-sub" id="tasks-sub"></span>
-      <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
-    </header>
-    <div class="task-list" id="tasks-list"></div>
-  </section>
-</main>
+        <section class="card span-8" data-section="guests" draggable="true">
+          <header class="card-head">
+            <h2>Machines</h2>
+            <span class="card-sub" id="guests-sub"></span>
+            <div class="filters">
+              <input type="search" id="guest-search" placeholder="Filtrer par nom, ID, noeud…" autocomplete="off" spellcheck="false">
+              <div class="seg" id="guest-seg" role="group">
+                <button type="button" data-status="all" class="active">Tous</button>
+                <button type="button" data-status="running">Actives</button>
+                <button type="button" data-status="stopped">Arretees</button>
+              </div>
+            </div>
+            <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+          </header>
+          <div class="guest-grid" id="guests-grid"></div>
+        </section>
 
-<footer class="foot">
-  <span id="foot-left">Proxydash</span>
-  <span id="foot-right"></span>
-</footer>
+        <section class="card span-4" data-section="storage" draggable="true">
+          <header class="card-head">
+            <h2>Stockage</h2>
+            <span class="card-sub" id="storage-sub"></span>
+            <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+          </header>
+          <div class="storage-list" id="storage-list"></div>
+        </section>
+
+        <section class="card span-6" data-section="tasks" draggable="true">
+          <header class="card-head">
+            <h2>Taches recentes</h2>
+            <span class="card-sub" id="tasks-sub"></span>
+            <span class="grip" title="Deplacer la carte" aria-hidden="true">⠿</span>
+          </header>
+          <div class="task-list" id="tasks-list"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
 
 <div class="scrim" id="scrim" hidden></div>
 
@@ -132,7 +150,7 @@
 
 <div class="modal" id="palette" hidden>
   <div class="palette-box" role="dialog" aria-modal="true" aria-label="Palette de commandes">
-    <input id="palette-input" type="text" placeholder="Machine, noeud, stockage ou action…" autocomplete="off" spellcheck="false">
+    <input id="palette-input" type="text" placeholder="Application, machine, nœud ou action…" autocomplete="off" spellcheck="false">
     <div class="palette-results" id="palette-results"></div>
   </div>
 </div>
@@ -166,7 +184,7 @@
       </div>
     </label>
     <label class="field">
-      <span>Jeton API (actions)</span>
+      <span>Jeton API (actions Proxmox)</span>
       <input type="password" id="set-token" placeholder="inutile si non configure" autocomplete="off">
     </label>
     <p class="hint">Le jeton est garde uniquement dans cette session.</p>
