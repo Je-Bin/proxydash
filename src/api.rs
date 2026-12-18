@@ -6,7 +6,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use futures_util::stream::Stream;
@@ -22,6 +22,11 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/api/overview", get(overview))
         .route("/api/services", get(services_endpoint))
+        .route("/api/incidents", get(incidents_endpoint))
+        .route("/api/config", get(config_endpoint))
+        .route("/api/config/services", get(config_services).post(create_service))
+        .route("/api/config/services/order", post(reorder_services))
+        .route("/api/config/services/{name}", put(update_service).delete(delete_service))
         .route("/api/nodes", get(nodes_endpoint))
         .route("/api/icon", get(icon_endpoint))
         .route("/api/guests", get(guests_endpoint))
@@ -370,6 +375,109 @@ async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQu
             (StatusCode::NOT_FOUND, "icone introuvable").into_response()
         }
     }
+}
+
+
+async fn config_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let (path, writable) = {
+        let config = state.config.read().await;
+        let path = config.source_path.clone();
+        let writable = path
+            .as_ref()
+            .map(|path| std::fs::metadata(path).map(|meta| !meta.permissions().readonly()).unwrap_or(false))
+            .unwrap_or(false);
+        (path, writable)
+    };
+    Ok(Json(json!({
+        "path": path.map(|p| p.display().to_string()),
+        "writable": writable,
+    })))
+}
+
+/// Reload the configuration file after an edit.
+async fn reload_config(state: &AppState) -> Result<(), AppError> {
+    let path = { state.config.read().await.source_path.clone() };
+    let Some(path) = path else {
+        return Err(AppError::BadRequest("configuration sans fichier".to_string()));
+    };
+    let config = crate::config::Config::from_file(&path).map_err(|e| AppError::Internal(e.to_string()))?;
+    state.apply_config(std::sync::Arc::new(config)).await;
+    Ok(())
+}
+
+async fn config_services(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let services = { state.service_configs.read().await.clone() };
+    Ok(Json(json!(services)))
+}
+
+async fn create_service(
+    State(state): State<AppState>,
+    Json(service): Json<crate::config::ServiceConfig>,
+) -> Result<Json<Value>, AppError> {
+    if service.name.trim().is_empty() {
+        return Err(AppError::BadRequest("nom manquant".to_string()));
+    }
+    let path = { state.config.read().await.source_path.clone() }
+        .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
+    crate::configedit::upsert(&path, &service).map_err(|e| AppError::Internal(e.to_string()))?;
+    reload_config(&state).await?;
+    Ok(Json(json!({ "ok": true, "name": service.name })))
+}
+
+async fn update_service(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(service): Json<crate::config::ServiceConfig>,
+) -> Result<Json<Value>, AppError> {
+    let path = { state.config.read().await.source_path.clone() }
+        .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
+    let mut updated = service;
+    updated.name = name.clone();
+    crate::configedit::upsert(&path, &updated).map_err(|e| AppError::Internal(e.to_string()))?;
+    reload_config(&state).await?;
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+async fn delete_service(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let path = { state.config.read().await.source_path.clone() }
+        .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
+    let removed = crate::configedit::remove(&path, &name)
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    if removed {
+        reload_config(&state).await?;
+    }
+    Ok(Json(json!({ "ok": removed })))
+}
+
+async fn reorder_services(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let names: Vec<String> = payload
+        .get("names")
+        .and_then(|value| value.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let path = { state.config.read().await.source_path.clone() }
+        .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
+    crate::configedit::reorder(&path, &names).map_err(|e| AppError::Internal(e.to_string()))?;
+    reload_config(&state).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn incidents_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let incidents = {
+        let guard = state.incidents.read().await;
+        guard.clone()
+    };
+    Ok(Json(json!(incidents)))
 }
 
 async fn nodes_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
