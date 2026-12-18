@@ -64,6 +64,9 @@ pub struct Config {
     /// Simple monitored endpoints without a tile, kept for compatibility.
     #[serde(default)]
     pub checks: Vec<CheckConfig>,
+    /// File the configuration was read from, when there is one.
+    #[serde(skip)]
+    pub source_path: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -74,6 +77,7 @@ impl Default for Config {
             dashboard: DashboardConfig::default(),
             services: Vec::new(),
             checks: Vec::new(),
+            source_path: None,
         }
     }
 }
@@ -179,6 +183,9 @@ pub struct ServiceConfig {
     /// Probe kind: http, tcp, dns or none.
     #[serde(default)]
     pub check: Option<String>,
+    /// Credentials for HTTP basic authentication, "user:password".
+    #[serde(default)]
+    pub auth: Option<String>,
     /// Probe target: url for http, host:port for tcp, host for dns.
     #[serde(default)]
     pub target: Option<String>,
@@ -202,6 +209,7 @@ impl Default for ServiceConfig {
             description: None,
             tags: Vec::new(),
             check: None,
+            auth: None,
             target: None,
             interval_seconds: default_check_interval(),
             expect_status: None,
@@ -224,6 +232,9 @@ pub struct WidgetConfig {
     /// Extra HTTP header, for example "X-Api-Key: abcdef".
     #[serde(default)]
     pub header: Option<String>,
+    /// Credentials for HTTP basic authentication, "user:password".
+    #[serde(default)]
+    pub auth: Option<String>,
     #[serde(default = "default_widget_interval")]
     pub interval_seconds: u64,
     #[serde(default = "default_check_timeout")]
@@ -238,6 +249,7 @@ impl Default for WidgetConfig {
             json_path: None,
             unit: None,
             header: None,
+            auth: None,
             interval_seconds: default_widget_interval(),
             timeout_ms: default_check_timeout(),
         }
@@ -301,6 +313,7 @@ impl CheckConfig {
             description: None,
             tags: Vec::new(),
             check: Some(kind),
+            auth: None,
             target: Some(target),
             interval_seconds: self.interval_seconds,
             expect_status: self.expect_status,
@@ -359,6 +372,7 @@ impl Config {
         for check in legacy {
             cfg.services.push(check.into_service());
         }
+        cfg.source_path = Some(path.to_path_buf());
         Ok(cfg)
     }
 
