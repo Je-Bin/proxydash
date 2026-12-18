@@ -1,0 +1,56 @@
+# Proxydash configuration.
+# Copy this file to proxydash.toml next to the binary, or to
+# /etc/proxydash/proxydash.toml, then edit the values below.
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+# Optional bearer token protecting the write endpoints (start/stop/reboot).
+# When set, the dashboard asks for it in the settings panel.
+# api_token = "a-long-random-string"
+
+[proxmox]
+# Base URL of the Proxmox VE API, without the /api2/json suffix.
+endpoint = "https://pve.lan:8006"
+
+# API token: create one with:
+#   pveum user add proxydash@pve
+#   pveum aclmod / -user proxydash@pve -role PVEAuditor
+#   pveum user token add proxydash@pve dashboard --privsep 0
+token_id = "proxydash@pve!dashboard"
+secret = "00000000-0000-0000-0000-000000000000"
+
+# Proxmox ships a self-signed CA, so certificate verification is off by default.
+verify_tls = false
+
+# Serve simulated data instead of querying a real cluster.
+demo = false
+
+[dashboard]
+title = "Proxydash"
+refresh_seconds = 10
+history_limit = 180
+
+# Services monitored by the dashboard, in addition to Proxmox itself.
+# kind = "http" | "tcp" | "dns"
+
+[[checks]]
+name = "Nextcloud"
+kind = "http"
+url = "https://nextcloud.lan"
+interval_seconds = 60
+timeout_ms = 5000
+
+[[checks]]
+name = "Routeur"
+kind = "tcp"
+host = "192.168.1.1"
+port = 443
+interval_seconds = 30
+
+[[checks]]
+name = "NAS"
+kind = "dns"
+host = "nas.lan"
+interval_seconds = 120
