@@ -10,7 +10,7 @@ Proxmox, il se lance, ca suffit.
 | | Dashy | Proxydash |
 |---|---|---|
 | Runtime | Node.js + Vue | Binaire statique Rust |
-| Poids | ~120 Mo d'image, ~80 Mo de RAM | 2,8 Mo de binaire, ~3 Mo de RAM |
+| Poids | ~120 Mo d'image, ~80 Mo de RAM | 2,9 Mo de binaire, ~3 Mo de RAM |
 | Dependances reseau | CDN possibles | 100 % hors ligne |
 | Widgets "live" | CORS a regler | Requetes faites par le serveur, aucun CORS |
 | Surveillance | plugins | HTTP / TCP / DNS natifs, alertes, SSE |
@@ -29,7 +29,7 @@ Proxmox, il se lance, ca suffit.
 - **Vue Proxmox en bonus.** Le cluster que heberge le dashboard est supervise dans le meme
   ecran, avec demarrage et arret des VM et conteneurs en un clic.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
-- **Compte minuscule.** 2,8 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
+- **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
 - **Interface 100 % locale.** Aucun appel vers internet, aucune police distante, aucun script
   tiers. Fonctionne hors ligne, sur un vieux NAS, dans un LXC sans privileges.
@@ -46,7 +46,7 @@ $EDITOR proxydash.toml
 ./proxydash --config proxydash.toml
 ~~~
 
-Le tableau de bord est disponible sur ${http://localhost:8080${.
+Le tableau de bord est disponible sur `http://localhost:8080`.
 
 ### Docker
 
@@ -57,10 +57,10 @@ docker compose up -d
 ### LXC sur Proxmox (le cas d'usage de ce projet)
 
 1. Creez un conteneur LXC privilegie avec Nesting et le hook Docker si besoin.
-2. Montrez ${proxydash.toml${ dans ${/etc/proxydash/proxydash.toml${.
-3. Lancez ${/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml${.
+2. Montrez `proxydash.toml` dans `/etc/proxydash/proxydash.toml`.
+3. Lancez `/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml`.
 4. Ajoutez une ligne dans le systeme de fichiers de l'hote pour l'acces direct :
-   ${/home/user/proxydash.toml:etc/proxydash/proxydash.toml${.
+   `/home/user/proxydash.toml:etc/proxydash/proxydash.toml`.
 
 ### systemd
 
@@ -71,7 +71,7 @@ sudo systemctl enable --now proxydash
 
 ## Configuration
 
-Un seul fichier TOML, ${proxydash.toml${. Une section par service :
+Un seul fichier TOML, `proxydash.toml`. Une section par service :
 
 ~~~toml
 [[services]]
@@ -92,13 +92,16 @@ interval_seconds = 60
   interval_seconds = 300
 ~~~
 
-- ${check${ : ${http${, ${tcp${, ${dns${ ou ${none${ pour ne pas sonder.
-- ${target${ : l'url complete en HTTP, ${hote:port${ en TCP, l'hote en DNS.
-- ${json_path${ : chemin dans la reponse JSON, par exemple ${data.0.Count${ ou
-  ${ocs.data.total_count${.
-- ${header${ : entete HTTP additionnel, par exemple ${X-Api-Key: ...${.
+- `check` : `http`, `tcp`, `dns` ou `none` pour ne pas sonder.
+- `target` : l'url complete en HTTP, `hote:port` en TCP, l'hote en DNS.
+- `json_path` : chemin dans la reponse JSON, par exemple `data.0.Count` ou
+  `ocs.data.total_count`. Le segment special `length` donne le nombre d'elements d'une
+  liste ou d'un objet : `length` ou `ocs.data.items.length`.
+- Les reponses qui ne sont pas du JSON sont acceptees telles quelles : un endpoint en texte
+  brut affiche son contenu sur la tuile.
+- `header` : entete HTTP additionnel, par exemple `X-Api-Key: ...`.
 
-Les categories sont libres : ce qui apparait dans ${group${ apparait dans la barre laterale.
+Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
 
 ### La section Proxmox est optionnelle
 
@@ -188,9 +191,9 @@ proxydash [options] [config.toml]
   -h, --help            Affiche l'aide
 ~~~
 
-Variables d'environnement : ${PROXYDASH_CONFIG${, ${PROXYDASH_HOST${, ${PROXYDASH_PORT${,
-${PROXYDASH_API_TOKEN${, ${PROXYDASH_ENDPOINT${, ${PROXYDASH_TOKEN_ID${, ${PROXYDASH_SECRET${,
-${PROXYDASH_DEMO${, ${PROXYDASH_VERIFY_TLS${.
+Variables d'environnement : `PROXYDASH_CONFIG`, `PROXYDASH_HOST`, `PROXYDASH_PORT`,
+`PROXYDASH_API_TOKEN`, `PROXYDASH_ENDPOINT`, `PROXYDASH_TOKEN_ID`, `PROXYDASH_SECRET`,
+`PROXYDASH_DEMO`, `PROXYDASH_VERIFY_TLS`.
 
 ### Mode demonstration
 
@@ -205,17 +208,17 @@ simulee : utile pour voir l'interface avant de Brancher votre labo.
 
 | Route | Description |
 |---|---|
-| ${GET /api/overview${ | tout le tableau de bord en une requete |
-| ${GET /api/services${ | services, etat, latence et widgets |
-| ${GET /api/nodes${ | noeuds Proxmox |
-| ${GET /api/guests${ | VM et conteneurs |
-| ${GET /api/events${ | flux SSE (services, taches, etats) |
-| ${POST /api/guests/{kind}/{vmid}/{action}${ | demarrer / stopper / redemarrer |
+| `GET /api/overview` | tout le tableau de bord en une requete |
+| `GET /api/services` | services, etat, latence et widgets |
+| `GET /api/nodes` | noeuds Proxmox |
+| `GET /api/guests` | VM et conteneurs |
+| `GET /api/events` | flux SSE (services, taches, etats) |
+| `POST /api/guests/{kind}/{vmid}/{action}` | demarrer / stopper / redemarrer |
 
 ## Publication automatique des binaires
 
-Le fichier ${ci/release.yml${ contient un workflow GitHub Actions qui compile les binaires
-Linux (amd64, arm64, musl) et publie une release a chaque tag ${v*${.
+Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les binaires
+Linux (amd64, arm64, musl) et publie une release a chaque tag `v*`.
 
 ~~~bash
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
@@ -229,10 +232,10 @@ cargo run -- --demo
 cargo run -- --config config.example.toml
 ~~~
 
-- ${src/proxmox/${ : client API Proxmox et backend de demonstration
-- ${src/services.rs${ : sondes HTTP / TCP / DNS et lecture des widgets
-- ${src/api.rs${ : routes REST, authentification et flux SSE
-- ${static/${ : interface integree au binaire, sans build step
+- `src/proxmox/` : client API Proxmox et backend de demonstration
+- `src/services.rs` : sondes HTTP / TCP / DNS et lecture des widgets
+- `src/api.rs` : routes REST, authentification et flux SSE
+- `static/` : interface integree au binaire, sans build step
 
 ## Licence
 
