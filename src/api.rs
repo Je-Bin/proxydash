@@ -46,7 +46,11 @@ pub fn router(state: AppState) -> Router {
 
 /// Optional HTTP basic authentication for the whole dashboard.
 async fn require_basic_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let auth = match &state.config.server.basic_auth {
+    let auth = {
+        let config = state.config.read().await;
+        config.server.basic_auth.clone()
+    };
+    let auth = match auth {
         Some(auth) => auth,
         None => return next.run(request).await,
     };
@@ -74,39 +78,11 @@ async fn require_basic_auth(State(state): State<AppState>, request: Request, nex
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (a, b) in left.iter().zip(right.iter()) {
-        diff |= a ^ b;
-    }
-    diff == 0
+    crate::util::constant_time_eq(left, right)
 }
 
 fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((triple >> 6) & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(triple & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
+    crate::util::base64_encode(input)
 }
 
 async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
@@ -282,16 +258,26 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
         }
     }
 
+    let (title, refresh_seconds, endpoint, protected) = {
+        let config = state.config.read().await;
+        (
+            config.dashboard.title.clone(),
+            config.dashboard.refresh_seconds,
+            config.proxmox.endpoint.clone(),
+            config.server.api_token.is_some(),
+        )
+    };
+
     let payload = json!({
         "server": {
             "version": env!("CARGO_PKG_VERSION"),
             "demo": state.backend.is_demo(),
-            "title": state.config.dashboard.title.clone(),
-            "refresh_seconds": state.config.dashboard.refresh_seconds,
+            "title": title,
+            "refresh_seconds": refresh_seconds,
             "started_at": state.started_at.to_rfc3339(),
             "uptime_seconds": (Utc::now() - state.started_at).num_seconds(),
-            "endpoint": state.config.proxmox.endpoint.clone(),
-            "protected": state.config.server.api_token.is_some(),
+            "endpoint": endpoint,
+            "protected": protected,
             "proxmox": state.backend.is_available(),
         },
         "cluster": {
@@ -344,7 +330,8 @@ struct IconQuery {
 
 /// Serve the favicon of an application, fetched and cached by the server.
 async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQuery>) -> Response {
-    if !state.config.dashboard.favicons || state.backend.is_demo() {
+    let favicons = state.config.read().await.dashboard.favicons;
+    if !favicons || state.backend.is_demo() {
         return (StatusCode::NOT_FOUND, "icones desactivees").into_response();
     }
 
@@ -429,7 +416,7 @@ async fn guest_action(
     Path((kind, vmid, action)): Path<(String, u64, String)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    authorize(&state, &headers)?;
+    authorize(&state, &headers).await?;
 
     let kind = kind.to_lowercase();
     if kind != "qemu" && kind != "lxc" {
@@ -478,10 +465,13 @@ async fn guest_action(
     })))
 }
 
-fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
-    let expected = match &state.config.server.api_token {
-        Some(token) if !token.is_empty() => token,
-        _ => return Ok(()),
+async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
+    let expected = {
+        let config = state.config.read().await;
+        match &config.server.api_token {
+            Some(token) if !token.is_empty() => token.clone(),
+            _ => return Ok(()),
+        }
     };
 
     let provided = headers
@@ -497,7 +487,7 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
         });
 
     match provided {
-        Some(value) if value == *expected => Ok(()),
+        Some(value) if value == expected => Ok(()),
         _ => Err(AppError::Unauthorized),
     }
 }
