@@ -1,5 +1,6 @@
-use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
@@ -20,9 +21,9 @@ pub fn now_ts() -> i64 {
 
 #[derive(Clone)]
 pub struct AppState {
-    pub config: Arc<Config>,
+    pub config: Arc<RwLock<Config>>,
     /// Effective service list: the file configuration, or the demo stack.
-    pub service_configs: Arc<Vec<crate::config::ServiceConfig>>,
+    pub service_configs: Arc<RwLock<Vec<crate::config::ServiceConfig>>>,
     pub backend: Backend,
     pub metrics: Arc<RwLock<HashMap<String, MetricHistory>>>,
     pub services: Arc<RwLock<Vec<ServiceState>>>,
@@ -31,6 +32,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub events: broadcast::Sender<ServerEvent>,
     pub started_at: DateTime<Utc>,
+    config_stamp: Arc<Mutex<Option<SystemTime>>>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -81,6 +83,10 @@ pub enum ServerEvent {
         latency_ms: Option<u64>,
         ts: i64,
     },
+    Config {
+        services: usize,
+        ts: i64,
+    },
 }
 
 impl AppState {
@@ -104,9 +110,14 @@ impl AppState {
             .build()
             .unwrap_or_default();
 
+        let stamp = config
+            .source_path
+            .as_ref()
+            .and_then(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok());
+
         Self {
-            config,
-            service_configs: Arc::new(service_configs),
+            config: Arc::new(RwLock::new(config.as_ref().clone())),
+            service_configs: Arc::new(RwLock::new(service_configs)),
             backend,
             metrics: Arc::new(RwLock::new(HashMap::new())),
             services: Arc::new(RwLock::new(services)),
@@ -115,11 +126,90 @@ impl AppState {
             http,
             events,
             started_at: Utc::now(),
+            config_stamp: Arc::new(Mutex::new(stamp)),
         }
     }
 
     pub fn emit(&self, event: ServerEvent) {
         let _ = self.events.send(event);
+    }
+
+    /// Apply a new configuration, keeping the history of the services that stay.
+    pub async fn apply_config(&self, config: Arc<Config>) {
+        let mut configs = config.services.clone();
+        if configs.is_empty() && self.backend.is_demo() {
+            configs = crate::proxmox::demo::demo_services();
+        }
+
+        {
+            let mut guard = self.services.write().await;
+            let mut rebuilt: Vec<ServiceState> = Vec::new();
+            for cfg in &configs {
+                let mut entry = ServiceState::from_config(cfg);
+                if let Some(previous) = guard.iter().find(|item| item.name == cfg.name) {
+                    entry.status = previous.status.clone();
+                    entry.latency_ms = previous.latency_ms;
+                    entry.uptime_pct = previous.uptime_pct;
+                    entry.ok_count = previous.ok_count;
+                    entry.total_count = previous.total_count;
+                    entry.history = previous.history.clone();
+                    entry.last_check = previous.last_check;
+                    for (index, widget) in entry.widgets.iter_mut().enumerate() {
+                        if let Some(old) = previous.widgets.get(index) {
+                            widget.value = old.value.clone();
+                            widget.error = old.error.clone();
+                        }
+                    }
+                }
+                rebuilt.push(entry);
+            }
+            *guard = rebuilt;
+        }
+
+        {
+            let mut guard = self.service_configs.write().await;
+            *guard = configs;
+        }
+
+        *self.config.write().await = config.as_ref().clone();
+    }
+
+    /// Reload the configuration file when it changes on disk.
+    pub async fn spawn_config_watcher(self) {
+        let path = { self.config.read().await.source_path.clone() };
+        let Some(path) = path else {
+            return;
+        };
+
+        let mut ticker = tokio::time::interval(Duration::from_secs(4));
+        loop {
+            ticker.tick().await;
+            let stamp = std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok();
+            {
+                let Ok(mut guard) = self.config_stamp.lock() else {
+                    return;
+                };
+                if stamp == *guard {
+                    continue;
+                }
+                *guard = stamp;
+            }
+
+            match crate::config::Config::from_file(&path) {
+                Ok(config) => {
+                    let count = config.services.len();
+                    tracing::info!("configuration reloaded from {}", path.display());
+                    self.apply_config(Arc::new(config)).await;
+                    self.emit(ServerEvent::Config {
+                        services: count,
+                        ts: now_ts(),
+                    });
+                }
+                Err(e) => tracing::error!("configuration reload failed: {e}"),
+            }
+        }
     }
 
     /// Sample the CPU, memory and disk usage of every node every few seconds.
@@ -163,7 +253,7 @@ impl AppState {
                     .unwrap_or(0.0),
             };
 
-            let limit = self.config.dashboard.history_limit;
+            let limit = self.config.read().await.dashboard.history_limit;
             let mut guard = self.metrics.write().await;
             guard.entry(name).or_default().push(sample, limit);
         }
