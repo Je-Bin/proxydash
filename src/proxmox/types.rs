@@ -1,0 +1,281 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct ClusterStatus {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub version: Option<u64>,
+    #[serde(default)]
+    pub quorum: Option<u64>,
+    #[serde(default)]
+    pub nodes: Option<u64>,
+    #[serde(default)]
+    pub clusterid: Option<u64>,
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct ClusterResource {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub vmid: Option<u64>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub cpu: Option<f64>,
+    #[serde(default)]
+    pub maxcpu: Option<u64>,
+    #[serde(default)]
+    pub mem: Option<u64>,
+    #[serde(default)]
+    pub maxmem: Option<u64>,
+    #[serde(default)]
+    pub disk: Option<u64>,
+    #[serde(default)]
+    pub maxdisk: Option<u64>,
+    #[serde(default)]
+    pub uptime: Option<u64>,
+    #[serde(default)]
+    pub netin: Option<u64>,
+    #[serde(default)]
+    pub netout: Option<u64>,
+    #[serde(default)]
+    pub template: Option<bool>,
+    #[serde(default)]
+    pub tags: Option<String>,
+    #[serde(default)]
+    pub pool: Option<String>,
+    #[serde(default)]
+    pub shared: Option<serde_json::Value>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub plugintype: Option<String>,
+    #[serde(default)]
+    pub active: Option<bool>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub used: Option<u64>,
+    #[serde(default)]
+    pub avail: Option<u64>,
+    #[serde(default)]
+    pub used_fraction: Option<f64>,
+    #[serde(default)]
+    pub storage: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct MemoryStatus {
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub free: u64,
+    #[serde(default)]
+    pub available: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct RootFs {
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub free: u64,
+    #[serde(default)]
+    pub avail: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct CpuInfo {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub cores: u64,
+    #[serde(default)]
+    pub mhz: String,
+    #[serde(default)]
+    pub sockets: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct NodeStatus {
+    #[serde(default)]
+    pub uptime: u64,
+    #[serde(default)]
+    pub cpu: f64,
+    #[serde(default)]
+    pub wait: f64,
+    #[serde(default)]
+    pub loadavg: Vec<String>,
+    #[serde(default)]
+    pub memory: MemoryStatus,
+    #[serde(default)]
+    pub swap: MemoryStatus,
+    #[serde(default)]
+    pub rootfs: RootFs,
+    #[serde(default)]
+    pub kversion: String,
+    #[serde(default)]
+    pub pveversion: String,
+    #[serde(default)]
+    pub cpuinfo: CpuInfo,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct Task {
+    #[serde(default)]
+    pub upid: String,
+    #[serde(default)]
+    pub node: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub starttime: u64,
+    #[serde(default)]
+    pub endtime: Option<u64>,
+    #[serde(default)]
+    pub pid: Option<u64>,
+    #[serde(default)]
+    pub vmid: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct JournalEntry {
+    #[serde(default)]
+    pub n: u64,
+    #[serde(default)]
+    pub t: String,
+    #[serde(default)]
+    pub node: String,
+    #[serde(default)]
+    pub pri: u8,
+    #[serde(default)]
+    pub uid: u32,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub msg: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct Guest {
+    pub vmid: u64,
+    pub name: String,
+    pub kind: String,
+    pub node: String,
+    pub status: String,
+    pub cpu: f64,
+    pub mem: u64,
+    pub maxmem: u64,
+    pub disk: u64,
+    pub maxdisk: u64,
+    pub uptime: u64,
+    pub netin: u64,
+    pub netout: u64,
+    pub template: bool,
+    pub tags: String,
+    pub pool: Option<String>,
+}
+
+impl Guest {
+    pub fn from_resource(r: ClusterResource) -> Guest {
+        Guest {
+            vmid: r.vmid.unwrap_or(0),
+            name: r.name.clone().unwrap_or_default(),
+            kind: r.kind.clone(),
+            node: r.node.clone().unwrap_or_default(),
+            status: r.status.clone().unwrap_or_else(|| "unknown".to_string()),
+            cpu: r.cpu.unwrap_or(0.0),
+            mem: r.mem.unwrap_or(0),
+            maxmem: r.maxmem.unwrap_or(0),
+            disk: r.disk.unwrap_or(0),
+            maxdisk: r.maxdisk.unwrap_or(0),
+            uptime: r.uptime.unwrap_or(0),
+            netin: r.netin.unwrap_or(0),
+            netout: r.netout.unwrap_or(0),
+            template: r.template.unwrap_or(false),
+            tags: r.tags.clone().unwrap_or_default(),
+            pool: r.pool.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct StorageEntry {
+    #[serde(default)]
+    pub node: String,
+    #[serde(default)]
+    pub storage: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub plugintype: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub avail: u64,
+    #[serde(default)]
+    pub used_fraction: Option<f64>,
+    #[serde(default)]
+    pub shared: Option<serde_json::Value>,
+    #[serde(default)]
+    pub active: Option<bool>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+impl StorageEntry {
+    pub fn from_resource(r: ClusterResource) -> StorageEntry {
+        StorageEntry {
+            node: r.node.clone().unwrap_or_default(),
+            storage: r.storage.clone().unwrap_or_default(),
+            kind: r.kind.clone(),
+            plugintype: r.plugintype.clone(),
+            content: r.content.clone(),
+            total: r.total.unwrap_or(0),
+            used: r.used.unwrap_or(0),
+            avail: r.avail.unwrap_or(0),
+            used_fraction: r.used_fraction,
+            shared: r.shared.clone(),
+            active: r.active,
+            enabled: r.enabled,
+            status: r.status.clone(),
+        }
+    }
+
+    pub fn is_shared(&self) -> bool {
+        match &self.shared {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::Number(n)) => n.as_u64() == Some(1),
+            Some(serde_json::Value::String(s)) => s == "1" || s.eq_ignore_ascii_case("true"),
+            _ => false,
+        }
+    }
+}
