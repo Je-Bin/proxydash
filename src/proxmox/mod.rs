@@ -12,6 +12,8 @@ use types::{ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, Sto
 pub enum Backend {
     Live(ProxmoxClient),
     Demo(DemoCluster),
+    /// No Proxmox cluster configured: the dashboard serves applications only.
+    Unavailable,
 }
 
 impl Backend {
@@ -23,14 +25,24 @@ impl Backend {
         Self::Demo(DemoCluster::new())
     }
 
+    pub fn unavailable() -> Self {
+        Self::Unavailable
+    }
+
     pub fn is_demo(&self) -> bool {
         matches!(self, Self::Demo(_))
+    }
+
+    /// True when a real cluster is reachable.
+    pub fn is_available(&self) -> bool {
+        !matches!(self, Self::Unavailable)
     }
 
     pub async fn cluster_status(&self) -> Result<ClusterStatus, AppError> {
         match self {
             Self::Live(c) => c.get_data("/cluster/status").await,
             Self::Demo(d) => Ok(d.cluster_status()),
+            Self::Unavailable => Ok(ClusterStatus::default()),
         }
     }
 
@@ -38,6 +50,7 @@ impl Backend {
         match self {
             Self::Live(c) => c.get_data("/cluster/resources?type=node").await,
             Self::Demo(d) => Ok(d.nodes()),
+            Self::Unavailable => Ok(Vec::new()),
         }
     }
 
@@ -45,6 +58,7 @@ impl Backend {
         match self {
             Self::Live(c) => c.get_data(&format!("/nodes/{node}/status")).await,
             Self::Demo(d) => Ok(d.node_status(node)),
+            Self::Unavailable => Ok(NodeStatus::default()),
         }
     }
 
@@ -60,6 +74,7 @@ impl Backend {
                     .collect())
             }
             Self::Demo(d) => Ok(d.guests()),
+            Self::Unavailable => Ok(Vec::new()),
         }
     }
 
@@ -74,6 +89,7 @@ impl Backend {
                     .collect())
             }
             Self::Demo(d) => Ok(d.storage()),
+            Self::Unavailable => Ok(Vec::new()),
         }
     }
 
@@ -81,6 +97,7 @@ impl Backend {
         match self {
             Self::Live(c) => c.get_data(&format!("/nodes/{node}/tasks?limit={limit}")).await,
             Self::Demo(d) => Ok(d.tasks(node, limit)),
+            Self::Unavailable => Ok(Vec::new()),
         }
     }
 
@@ -88,6 +105,7 @@ impl Backend {
         match self {
             Self::Live(c) => c.get_data(&format!("/nodes/{node}/journal?limit={limit}")).await,
             Self::Demo(d) => Ok(d.journal(node, limit)),
+            Self::Unavailable => Ok(Vec::new()),
         }
     }
 
@@ -102,6 +120,7 @@ impl Backend {
                 c.get_data(&format!("/nodes/{node}/{kind}/{vmid}/config")).await
             }
             Self::Demo(d) => Ok(d.guest_config(node, kind, vmid)),
+            Self::Unavailable => Ok(serde_json::Map::new()),
         }
     }
 
@@ -121,6 +140,7 @@ impl Backend {
                 d.action(node, kind, vmid, action);
                 Ok(())
             }
+            Self::Unavailable => Err(AppError::NotFound("no Proxmox cluster configured".to_string())),
         }
     }
 }
