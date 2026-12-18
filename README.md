@@ -9,7 +9,7 @@ intégrée dans l'exécutable, donc rien à installer à côté.
 | | Dashy | Proxydash |
 |---|---|---|
 | Runtime | Node.js + Vue | Binaire statique Rust |
-| Poids | ~120 Mo d'image, ~80 Mo de RAM | ~4 Mo de binaire, ~15 Mo de RAM |
+| Poids | ~120 Mo d'image, ~80 Mo de RAM | 2,8 Mo de binaire, ~3 Mo de RAM |
 | Dépendances réseau | CDN possibles | 100 % hors ligne |
 | Actions sur les VMs | aucune | démarrer / arrêter / redémarrer |
 | Métriques temps réel | API tierces | natives Proxmox + SSE |
@@ -118,6 +118,19 @@ utilisez ${PVEVMAdmin${ ou ajoutez une règle ACL ciblée sur les VM concernées
   activez ${verify_tls = true${ dès que vous déposez la chaîne de certification Proxmox sur
   l'hôte.
 
+## Ligne de commande
+
+~~~
+proxydash [options] [config.toml]
+
+  -c, --config <path>   Fichier de configuration TOML
+      --host <addr>     Interface d'ecoute (defaut 0.0.0.0)
+      --port <port>     Port d'ecoute (defaut 8080)
+      --demo            Force le mode demonstration
+      --no-demo         Force la connexion a un cluster reel
+  -h, --help            Affiche l'aide
+~~~
+
 ## API HTTP
 
 | Route | Description |
@@ -150,6 +163,7 @@ cargo run --   # sans configuration, lance en mode démo
 ~~~
 
 Le mode démo simule un cluster complet : idéal pour développer l'interface sans cluster.
+Il est aussi activable par `--demo` ou `PROXYDASH_DEMO=1`.
 
 - ${src/proxmox/${ : client API Proxmox et backend de démonstration
 - ${src/checks.rs${ : sondes HTTP / TCP / DNS
