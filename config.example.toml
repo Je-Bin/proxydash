@@ -44,6 +44,9 @@ favicons = true
 #   interval_seconds : frequence de la sonde
 #   expect_status : code HTTP attendu (200 par defaut)
 #   auth          : identifiants basic auth "utilisateur:motdepasse"
+#   version_url   : URL exposant la version de l'application
+#   version_path  : chemin du champ version dans le JSON (auto si absent)
+#   version_header: en-tete pour lire la version ("X-Api-Key: ...")
 # ---------------------------------------------------------------------
 
 [[services]]
