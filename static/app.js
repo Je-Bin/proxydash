@@ -241,10 +241,12 @@
     groups.forEach((group) => {
       items.push(navItem('group:' + group.name, '◆', group.name, group.count));
     });
-    items.push('<div class="nav-sep">Infrastructure</div>');
-    items.push(
-      navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
-    );
+    if (data.server.proxmox !== false) {
+      items.push('<div class="nav-sep">Infrastructure</div>');
+      items.push(
+        navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
+      );
+    }
     $('#nav').innerHTML = items.join('');
 
     $('#side-services').textContent = totals.services || 0;
@@ -537,6 +539,12 @@
   }
 
   function renderProxmox(data) {
+    if (data.server && data.server.proxmox === false) {
+      $('#pve-empty').hidden = false;
+      $('#pve-sub').textContent = 'non configure';
+      return;
+    }
+    $('#pve-empty').hidden = true;
     renderCluster(data);
     renderNodes(data);
     renderGuests(data);
@@ -566,6 +574,9 @@
   }
 
   function switchView(view, group) {
+    if (view === 'proxmox' && state.data && state.data.server.proxmox === false) {
+      view = 'apps';
+    }
     state.view = view;
     if (group !== undefined) state.group = group;
     $('#view-apps').hidden = view !== 'apps';
