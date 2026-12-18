@@ -186,6 +186,21 @@ pub struct ServiceConfig {
     /// Credentials for HTTP basic authentication, "user:password".
     #[serde(default)]
     pub auth: Option<String>,
+    /// URL exposing the version of the application, for example
+    /// "http://sonarr.lan/api/v3/system/status".
+    #[serde(default)]
+    pub version_url: Option<String>,
+    /// Path of the version inside the JSON answer, detected automatically when
+    /// omitted.
+    #[serde(default)]
+    pub version_path: Option<String>,
+    /// Extra HTTP header used to read the version, for example "X-Api-Key: ...".
+    #[serde(default)]
+    pub version_header: Option<String>,
+    /// Path of the update flag inside the JSON answer, "updateAvailable" by
+    /// default.
+    #[serde(default)]
+    pub update_path: Option<String>,
     /// Probe target: url for http, host:port for tcp, host for dns.
     #[serde(default)]
     pub target: Option<String>,
@@ -210,6 +225,10 @@ impl Default for ServiceConfig {
             tags: Vec::new(),
             check: None,
             auth: None,
+            version_url: None,
+            version_path: None,
+            version_header: None,
+            update_path: None,
             target: None,
             interval_seconds: default_check_interval(),
             expect_status: None,
@@ -314,6 +333,10 @@ impl CheckConfig {
             tags: Vec::new(),
             check: Some(kind),
             auth: None,
+            version_url: None,
+            version_path: None,
+            version_header: None,
+            update_path: None,
             target: Some(target),
             interval_seconds: self.interval_seconds,
             expect_status: self.expect_status,
