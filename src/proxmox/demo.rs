@@ -290,6 +290,8 @@ pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
             version_path: None,
             version_header: None,
             update_path: None,
+            ha_url: None,
+            ha_token: None,
             target: Some(format!("https://{host}")),
             interval_seconds: 60,
             expect_status: None,
