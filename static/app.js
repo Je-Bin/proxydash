@@ -9,6 +9,7 @@
   const ORDER_KEY = 'proxydash.order';
   const TOKEN_KEY = 'proxydash.token';
   const FAV_KEY = 'proxydash.favorites';
+  const TILE_ORDER_KEY = 'proxydash.tileorder';
 
   const ACCENTS = {
     indigo: ['#6366f1', '#22d3ee'],
@@ -20,11 +21,12 @@
 
   const state = {
     data: null,
-    settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false },
+    settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false, refresh: 0 },
     view: 'apps',
     group: 'all',
     query: '',
     favorites: [],
+    tileOrder: [],
     filter: { query: '', status: 'all' },
     palette: { items: [], index: 0 },
     refreshTimer: null,
@@ -148,6 +150,11 @@
     } catch (err) {
       state.favorites = [];
     }
+    try {
+      state.tileOrder = JSON.parse(localStorage.getItem(TILE_ORDER_KEY) || '[]') || [];
+    } catch (err) {
+      state.tileOrder = [];
+    }
     applySettings();
   }
 
@@ -177,6 +184,7 @@
     };
     setActive('#set-theme', state.settings.theme);
     setActive('#set-density', state.settings.density);
+    setActive('#set-refresh', String(state.settings.refresh || 0));
     setActive('#set-notifications', state.settings.notifications ? 'on' : 'off');
     const swatches = $('#set-accent');
     if (swatches) {
@@ -295,17 +303,30 @@
         : service.uptime_pct.toFixed(1) + ' %';
 
     const glyph = service.icon || '';
-    const useFavicon = !isEmoji(glyph) && !!service.url;
+    const explicit = glyph.indexOf('http') === 0;
     const fallback = isEmoji(glyph) ? glyph : monogram(service.name);
-    const image = useFavicon
-      ? '<img class="tile-img" src="/api/icon?url=' + encodeURIComponent(service.url) + '" alt="">'
+    const source = explicit
+      ? glyph
+      : service.url
+        ? '/api/icon?url=' + encodeURIComponent(service.url)
+        : '';
+    const image = source
+      ? '<img class="tile-img" src="' + escapeHtml(source) + '" alt="">'
+      : '';
+    const version = service.version
+      ? '<span class="version">v' + escapeHtml(service.version) + '</span>'
+      : '';
+    const update = service.update_available
+      ? '<span class="version update">↑ MAJ</span>'
       : '';
 
     return `
-      <article class="tile" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}">
+      <article class="tile" draggable="true" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}">
         <div class="tile-icon">${image}<span class="tile-glyph">${escapeHtml(fallback)}</span></div>
         <div class="tile-body">
-          <h3>${escapeHtml(service.name)}</h3>
+          <div class="tile-title">
+            <h3>${escapeHtml(service.name)}</h3>${version}${update}
+          </div>
           <p>${escapeHtml(service.description || service.group || '')}</p>
         </div>
         <div class="tile-status">
@@ -339,6 +360,16 @@
         .join(' ')
         .toLowerCase();
       return haystack.indexOf(query) !== -1;
+    });
+
+    const order = state.tileOrder;
+    list.sort((a, b) => {
+      const ia = order.indexOf(a.name);
+      const ib = order.indexOf(b.name);
+      if (ia === -1 && ib === -1) return 0;
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
     });
 
     const holder = $('#apps-groups');
@@ -644,7 +675,9 @@
 
   function schedulePoll() {
     if (state.pollTimer) clearInterval(state.pollTimer);
-    const seconds = state.data && state.data.server ? state.data.server.refresh_seconds : 10;
+    const seconds =
+      state.settings.refresh ||
+      (state.data && state.data.server ? state.data.server.refresh_seconds : 10);
     state.pollTimer = setInterval(refresh, Math.max(3, seconds) * 1000);
   }
 
@@ -1058,6 +1091,49 @@
     });
   }
 
+  function setupTileDragAndDrop() {
+    const grid = $('#apps-groups');
+    let dragged = null;
+
+    grid.addEventListener('dragstart', (event) => {
+      const tile = event.target.closest('.tile');
+      if (!tile) return;
+      dragged = tile;
+      tile.classList.add('dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', tile.dataset.name);
+      }
+    });
+
+    grid.addEventListener('dragover', (event) => {
+      if (!dragged) return;
+      event.preventDefault();
+      const target = event.target.closest('.tile');
+      if (!target || target === dragged) return;
+      if (target.parentElement !== dragged.parentElement) return;
+      const box = target.getBoundingClientRect();
+      const before = event.clientY < box.top + box.height / 2;
+      target.parentElement.insertBefore(dragged, before ? target : target.nextSibling);
+      state.tileOrder = $$('.tile').map((tile) => tile.dataset.name);
+    });
+
+    grid.addEventListener('drop', (event) => {
+      event.preventDefault();
+    });
+
+    grid.addEventListener('dragend', () => {
+      if (dragged) dragged.classList.remove('dragging');
+      dragged = null;
+      state.tileOrder = $$('.tile').map((tile) => tile.dataset.name);
+      try {
+        localStorage.setItem(TILE_ORDER_KEY, JSON.stringify(state.tileOrder));
+      } catch (err) {
+        /* storage unavailable */
+      }
+    });
+  }
+
   function setupDragAndDrop() {
     const grid = $('#view-proxmox .grid');
     let dragged = null;
@@ -1227,6 +1303,14 @@
       applySettings();
     });
 
+    $('#set-refresh').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-value]');
+      if (!button) return;
+      state.settings.refresh = Number(button.dataset.value);
+      applySettings();
+      schedulePoll();
+    });
+
     $('#set-density').addEventListener('click', (event) => {
       const button = event.target.closest('button[data-value]');
       if (!button) return;
@@ -1283,6 +1367,7 @@
     });
 
     setupDragAndDrop();
+    setupTileDragAndDrop();
   }
 
   function highlightPalette() {
