@@ -101,6 +101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tokio::spawn(state.clone().spawn_metrics_collector());
     tokio::spawn(state.clone().spawn_config_watcher());
+    tokio::spawn(state.clone().spawn_summary());
     tokio::spawn(state.clone().spawn_guest_watcher());
     tokio::spawn(state.clone().spawn_task_watcher());
     services::spawn_monitor(state.clone());
