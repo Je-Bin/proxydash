@@ -122,12 +122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // configuration : sans protection, il est ouvert a tout le reseau.
     {
         let config = { state.config.read().await.clone() };
-        let has_token = config
-            .server
-            .api_token
-            .as_ref()
-            .map(|token| !token.trim().is_empty())
-            .unwrap_or(false);
+        let has_token = !config.server.accepted_tokens().is_empty();
         if !has_token && config.server.basic_auth.is_none() {
             tracing::warn!(
                 "aucune protection active : definissez server.api_token ou server.basic_auth, sinon le tableau de bord est lisible et modifiable par tout le reseau local"

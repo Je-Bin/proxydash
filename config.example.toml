@@ -12,6 +12,10 @@ port = 8080
 # "X-Api-Token". Il peut aussi venir de l'environnement, avec
 # PROXYDASH_API_TOKEN, ce qui survit aux rechargements de la configuration.
 # api_token = "un-secret-long"
+#
+# Plusieurs cles peuvent etre acceptees : chacune donne a un utilisateur
+# un acces propre aux ecritures, revocable sans toucher aux autres.
+# server.api_tokens = ["une-autre-cle", "la-cle-de-l-agent"]
 
 # Authentification HTTP basique pour l'ensemble du tableau de bord.
 # C'est la protection recommandee sur un reseau partage : sans elle,

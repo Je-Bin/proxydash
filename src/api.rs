@@ -371,7 +371,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             config.dashboard.title.clone(),
             config.dashboard.refresh_seconds,
             config.proxmox.endpoint.clone(),
-            config.server.api_token.is_some(),
+            !config.server.accepted_tokens().is_empty(),
         )
     };
 
@@ -1051,13 +1051,10 @@ async fn guest_action(
 pub(crate) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     let expected = {
         let config = state.config.read().await;
-        match &config.server.api_token {
-            Some(token) if !token.is_empty() => token.clone(),
-            _ => return Ok(()),
-        }
+        config.server.accepted_tokens()
     };
 
-    if token_matches(Some(expected.as_str()), headers) {
+    if token_matches_any(&expected, headers) {
         Ok(())
     } else {
         Err(AppError::Unauthorized)
@@ -1079,15 +1076,22 @@ fn provided_token(headers: &HeaderMap) -> Option<String> {
         })
 }
 
-/// Le jeton attendu est accepte s'il est present et identique.
+/// Une requete est acceptee si elle porte l un des jetons configures :
+/// chaque utilisateur a sa propre cle, revocable sans toucher les autres.
 /// Sans jeton configure, tout le monde passe : c'est le mode ouvert
 /// par defaut, signale au demarrage.
-fn token_matches(expected: Option<&str>, headers: &HeaderMap) -> bool {
-    match expected {
-        Some(expected) if !expected.is_empty() => provided_token(headers)
-            .map(|value| value == expected)
-            .unwrap_or(false),
-        _ => true,
+fn token_matches_any(expected: &[String], headers: &HeaderMap) -> bool {
+    let attendus: Vec<&str> = expected
+        .iter()
+        .map(|token| token.trim())
+        .filter(|token| !token.is_empty())
+        .collect();
+    if attendus.is_empty() {
+        return true;
+    }
+    match provided_token(headers) {
+        Some(value) => attendus.iter().any(|token| *token == value),
+        None => false,
     }
 }
 
@@ -1143,29 +1147,75 @@ mod tests {
 
     #[test]
     fn sans_jeton_configure_tout_est_autorise() {
-        assert!(token_matches(None, &HeaderMap::new()));
-        assert!(token_matches(Some(""), &HeaderMap::new()));
+        assert!(token_matches_any(&[], &HeaderMap::new()));
+        assert!(token_matches_any(&[String::new()], &HeaderMap::new()));
     }
 
     #[test]
     fn le_jeton_correct_est_accepte() {
+        let expected = vec!["bon-jeton".to_string()];
         let headers = headers_with(&[("x-api-token", "bon-jeton")]);
-        assert!(token_matches(Some("bon-jeton"), &headers));
+        assert!(token_matches_any(&expected, &headers));
     }
 
     #[test]
     fn le_jeton_bearer_est_accepte() {
+        let expected = vec!["bon-jeton".to_string()];
         let headers = headers_with(&[("authorization", "Bearer bon-jeton")]);
-        assert!(token_matches(Some("bon-jeton"), &headers));
+        assert!(token_matches_any(&expected, &headers));
     }
 
     #[test]
     fn un_mauvais_jeton_est_refuse() {
+        let expected = vec!["bon-jeton".to_string()];
         let wrong = headers_with(&[("x-api-token", "mauvais")]);
-        assert!(!token_matches(Some("bon-jeton"), &wrong));
-        assert!(!token_matches(Some("bon-jeton"), &HeaderMap::new()));
+        assert!(!token_matches_any(&expected, &wrong));
+        assert!(!token_matches_any(&expected, &HeaderMap::new()));
         let bearer = headers_with(&[("authorization", "Bearer mauvais")]);
-        assert!(!token_matches(Some("bon-jeton"), &bearer));
+        assert!(!token_matches_any(&expected, &bearer));
+    }
+
+    #[test]
+    fn chaque_jeton_de_la_liste_est_accepte() {
+        let expected = vec!["cle-a".to_string(), "cle-b".to_string()];
+        assert!(token_matches_any(&expected, &headers_with(&[("x-api-token", "cle-a")])));
+        assert!(token_matches_any(&expected, &headers_with(&[("x-api-token", "cle-b")])));
+        assert!(token_matches_any(
+            &expected,
+            &headers_with(&[("authorization", "Bearer cle-b")])
+        ));
+        assert!(!token_matches_any(&expected, &headers_with(&[("x-api-token", "cle-c")])));
+        assert!(!token_matches_any(&expected, &HeaderMap::new()));
+    }
+
+    #[test]
+    fn le_jeton_historique_reste_valide_a_cote_des_cles_supplementaires() {
+        use crate::config::ServerConfig;
+        let mut config = ServerConfig::default();
+        config.api_token = Some("ancienne-cle".to_string());
+        config.api_tokens = vec!["nouvelle-cle".to_string()];
+        let attendus = config.accepted_tokens();
+        assert_eq!(attendus.len(), 2);
+        assert!(attendus.contains(&"ancienne-cle".to_string()));
+        assert!(attendus.contains(&"nouvelle-cle".to_string()));
+        assert!(token_matches_any(
+            &attendus,
+            &headers_with(&[("x-api-token", "ancienne-cle")])
+        ));
+        assert!(token_matches_any(
+            &attendus,
+            &headers_with(&[("x-api-token", "nouvelle-cle")])
+        ));
+    }
+
+    #[test]
+    fn les_cles_en_double_ou_vides_sont_ignorees() {
+        use crate::config::ServerConfig;
+        let mut config = ServerConfig::default();
+        config.api_token = Some("cle".to_string());
+        config.api_tokens = vec!["cle".to_string(), "  ".to_string(), "autre".to_string()];
+        let attendus = config.accepted_tokens();
+        assert_eq!(attendus, vec!["cle".to_string(), "autre".to_string()]);
     }
 
     #[test]

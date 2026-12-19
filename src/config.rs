@@ -99,6 +99,12 @@ pub struct ServerConfig {
     /// Optional bearer token protecting the write endpoints (start/stop/reboot).
     #[serde(default)]
     pub api_token: Option<String>,
+    /// Additional bearer tokens protecting the write endpoints.
+    ///
+    /// Each user gets its own key, so one key can be revoked without
+    /// touching the others. The historical api_token stays valid.
+    #[serde(default)]
+    pub api_tokens: Vec<String>,
     /// Optional HTTP basic authentication for the whole dashboard.
     #[serde(default)]
     pub basic_auth: Option<BasicAuth>,
@@ -110,8 +116,30 @@ impl Default for ServerConfig {
             host: default_host(),
             port: default_port(),
             api_token: None,
+            api_tokens: Vec::new(),
             basic_auth: None,
         }
+    }
+}
+
+impl ServerConfig {
+    /// All the tokens accepted for the write endpoints.
+    ///
+    /// The historical single token comes first, then the additional keys.
+    /// Empty tokens are ignored and duplicates are dropped. An empty list
+    /// means the open mode, signalled at startup.
+    pub fn accepted_tokens(&self) -> Vec<String> {
+        let mut tokens: Vec<String> = Vec::new();
+        for token in self.api_token.iter().chain(self.api_tokens.iter()) {
+            let token = token.trim();
+            if token.is_empty() {
+                continue;
+            }
+            if !tokens.iter().any(|existant| existant == token) {
+                tokens.push(token.to_string());
+            }
+        }
+        tokens
     }
 }
 

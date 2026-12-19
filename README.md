@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.0.6**, stable.
+Version **1.0.7**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -418,6 +418,11 @@ passe d'application, cles d'API, jetons Home Assistant.
   serveur MCP, connexion au cluster). Envoyez-le dans l'en-tete
   `X-Api-Token`. Le jeton peut venir d'une variable d'environnement
   `PROXYDASH_API_TOKEN`, qui survit aux rechargements de la configuration.
+- `server.api_tokens` : une **liste** de jetons acceptes pour les memes
+  ecritures, en plus du jeton historique. Chaque utilisateur a ainsi sa
+  propre cle, a garder dans son coffre-fort et a revoquer sans toucher aux
+  autres : `api_token = "cle-de-l-agent"` et
+  `api_tokens = ["cle-de-ben"]`. Les lectures restent libres.
 - `server.basic_auth` : une authentification HTTP basic pour toute
   l'interface. C'est la protection recommandee sur un reseau partage.
 - La liste des applications renvoyee par l'API **expurge** les secrets : le
@@ -480,10 +485,12 @@ application, d'URI `proxydash://service/Nom`.
 
 ### Securite
 
-Si `server.api_token` est configure, le serveur MCP exige le jeton dans
-l'en-tete `X-Api-Token`, comme les autres ecritures de l'API. Sans jeton,
-le tableau de bord est ouvert a tout le reseau local : a n'utiliser que sur
-un reseau de confiance.
+Si un jeton est configure (`server.api_token` ou `server.api_tokens`), le
+serveur MCP exige une cle dans l'en-tete `X-Api-Token`, comme les autres
+ecritures de l'API. Plusieurs cles peuvent etre acceptees : chacune donne a
+son porteur un acces propre aux actions, revocable independamment. Sans
+aucune cle, le tableau de bord est ouvert a tout le reseau local : a
+n'utiliser que sur un reseau de confiance.
 
 `proxmox_action` est une action destructive : elle arrete ou redemarre une
 machine. Ne l'utilisez que sur demande explicite.

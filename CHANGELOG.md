@@ -2,6 +2,19 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.7 - 19 decembre 2026
+
+### Securite
+
+- Plusieurs jetons sont acceptes pour les ecritures : `server.api_token`
+  garde son role de jeton historique, et la nouvelle liste
+  `server.api_tokens` ajoute des cles supplementaires. Chaque utilisateur
+  dispose ainsi de sa propre cle, a garder dans son coffre-fort et a revoquer
+  sans toucher aux autres.
+- L'indicateur `protected` de l'API et l'avertissement de demarrage
+  tiennent compte des deux sources : le tableau de bord n'est considere
+  ouvert que si aucune cle n'est configuree.
+
 ## 1.0.6 - 19 decembre 2026
 
 ### Interface
