@@ -136,6 +136,7 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             description,
             tags,
             check,
+            notify: true,
             auth: None,
             version_url: None,
             version_path: None,
