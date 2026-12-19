@@ -32,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${matrix.target}
-      - uses: taiki-e/setup-cross-toolchain-action@v2
+      - uses: taiki-e/setup-cross-toolchain-action@v1.46.1
       - name: Build
         run: cargo build --release --target ${matrix.target}
       - name: Prepare
@@ -46,7 +46,10 @@ jobs:
   release:
     # Un seul job cree la release : plusieurs jobs paralleles ecrireient
     # la meme release en meme temps et se marchaient dessus.
+    # always() : une cible qui ne compile pas n'empêche pas la publication des
+    # autres binaires.
     needs: build
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,10 +63,13 @@ jobs:
       - name: Notes de version
         run: |
           mkdir -p notes
-          if [ -f "ci/notes/${GITHUB_REF_NAME}.md" ]; then
-            cp "ci/notes/${GITHUB_REF_NAME}.md" notes/release.md
+          # Lors d un lancement manuel, la version vient de la saisie ; sinon
+          # du tag ou de la branche poussee.
+          VERSION="${{ github.event.inputs.version || github.ref_name }}"
+          if [ -f "ci/notes/${VERSION}.md" ]; then
+            cp "ci/notes/${VERSION}.md" notes/release.md
           else
-            echo "Publication de ${GITHUB_REF_NAME}." > notes/release.md
+            echo "Publication de ${VERSION}." > notes/release.md
           fi
       - uses: softprops/action-gh-release@v2
         with:
