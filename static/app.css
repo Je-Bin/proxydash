@@ -1056,6 +1056,50 @@ body.kiosk .view[hidden] { display: none; }
   .drawer { width: 100vw; }
 }
 
+/* ---------- contraste eleve ---------- */
+
+body.contrast {
+  --border: rgba(255, 255, 255, 0.28);
+  --border-2: rgba(255, 255, 255, 0.5);
+  --muted: #c3cbdd;
+  --panel: rgba(255, 255, 255, 0.08);
+  --panel-2: rgba(255, 255, 255, 0.13);
+}
+[data-theme="light"].contrast {
+  --border: rgba(15, 23, 42, 0.3);
+  --border-2: rgba(15, 23, 42, 0.55);
+  --muted: #38435c;
+  --panel: rgba(255, 255, 255, 0.92);
+  --panel-2: #ffffff;
+}
+body.contrast .card, body.contrast .tile, body.contrast .nav-item { border-width: 2px; }
+body.contrast .gauge-value { stroke-width: 8; }
+body.contrast .bar { height: 9px; }
+body.contrast .dot { box-shadow: 0 0 0 2px var(--bg); }
+
+/* ---------- page de statut ---------- */
+
+body.status .sidebar, body.status .topbar, body.status .foot, body.status .filters-row,
+body.status .view-head { display: none; }
+body.status .shell { grid-template-columns: minmax(0, 1fr); padding: 22px; }
+body.status .grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+body.status .tile { padding: 16px; }
+body.status .status-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  padding: 16px 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+body.status .status-head h2 { font-size: 20px; }
+body.status .status-head span { font-size: 13px; color: var(--muted); }
+body.status .status-head .ok { color: var(--ok); }
+body.status .status-head .ko { color: var(--danger); }
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 1180px) {
