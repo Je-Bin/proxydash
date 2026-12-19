@@ -22,13 +22,31 @@
 #    sur le depot (ou de "repo" en mode classique). Dans ce mode, le code
 #    doit deja etre pousse sur main.
 #
-# Usage : ci/publier.sh [v1.0.0]
+# 3. Sans jeton ni git. Le script prepare tout ce qu'il faut pour publier
+#    depuis l'interface web de GitHub : il compile les binaires, cree
+#    l'archive des sources et les sommes de controle, puis affiche les
+#    fichiers a joindre et l'adresse de la page de publication :
+#
+#        ci/publier.sh --preparer v1.0.1
+#
+#    La release se cree ensuite a cette adresse :
+#        https://github.com/Je-Bin/proxydash/releases/new?tag=v1.0.1
+#    Tag "v1.0.1", cible "main", titre "Proxydash 1.0.1", notes dans
+#    ci/notes/v1.0.1.md, puis les fichiers produits par le script.
+#
+# Usage : ci/publier.sh [v1.0.0] | --preparer [v1.0.0]
 
 set -e
 
 if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
     sed -n '2,32p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'
     exit 0
+fi
+
+PREPARER=0
+if [ "$1" = "--preparer" ] || [ "$1" = "--prepare" ]; then
+    PREPARER=1
+    shift
 fi
 
 VERSION="${1:-v1.0.0}"
@@ -162,7 +180,25 @@ PY
     fi
 }
 
+mode_preparation() {
+    avoir sh
+    echo "== preparation de la publication $VERSION"
+    sh ci/construire.sh "$VERSION"
+    echo
+    echo "== publication depuis l'interface web"
+    echo "   adresse : https://github.com/$PROPRIETAIRE/$DEPOT/releases/new?tag=$VERSION"
+    echo "   tag     : $VERSION (nouveau tag sur la branche main)"
+    echo "   titre   : Proxydash $VERSION"
+    echo "   notes   : ci/notes/$VERSION.md"
+    echo "   fichiers a joindre :"
+    ls -1 dist/proxydash-* dist/SHA256SUMS | sed 's/^/      /'
+}
+
 echo "== publication de Proxydash $VERSION"
+if [ "$PREPARER" = "1" ]; then
+    mode_preparation
+    exit 0
+fi
 if [ -n "$JETON" ]; then
     mode_api
 else
