@@ -4,6 +4,7 @@ mod configedit;
 mod dashy;
 mod error;
 mod icon;
+mod mcp;
 mod metrics;
 mod notify;
 mod proxmox;
@@ -108,13 +109,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(state.clone().spawn_task_watcher());
     services::spawn_monitor(state.clone());
 
-    let app = api::router(state);
+    let app = api::router(state.clone());
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(
         "proxydash {} listening on http://{}",
         env!("CARGO_PKG_VERSION"),
         addr
     );
+
+    // Le tableau de bord porte des secrets et permet d'ecrire la
+    // configuration : sans protection, il est ouvert a tout le reseau.
+    {
+        let config = { state.config.read().await.clone() };
+        let has_token = config
+            .server
+            .api_token
+            .as_ref()
+            .map(|token| !token.trim().is_empty())
+            .unwrap_or(false);
+        if !has_token && config.server.basic_auth.is_none() {
+            tracing::warn!(
+                "aucune protection active : definissez server.api_token ou server.basic_auth, sinon le tableau de bord est lisible et modifiable par tout le reseau local"
+            );
+        }
+    }
+    tracing::info!("serveur MCP disponible sur POST /mcp");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

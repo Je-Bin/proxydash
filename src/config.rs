@@ -256,6 +256,10 @@ pub struct ServiceConfig {
     /// Probe target: url for http, host:port for tcp, host for dns.
     #[serde(default)]
     pub target: Option<String>,
+    /// Accept an invalid certificate for this application. Off by default:
+    /// the dashboard carries API keys, they must not travel in clear.
+    #[serde(default)]
+    pub verify_tls: Option<bool>,
     #[serde(default = "default_check_interval")]
     pub interval_seconds: u64,
     #[serde(default)]
@@ -286,6 +290,7 @@ impl Default for ServiceConfig {
             ha_url: None,
             ha_token: None,
             target: None,
+            verify_tls: None,
             interval_seconds: default_check_interval(),
             expect_status: None,
             timeout_ms: default_check_timeout(),
@@ -398,6 +403,7 @@ impl CheckConfig {
             ha_url: None,
             ha_token: None,
             target: Some(target),
+            verify_tls: None,
             interval_seconds: self.interval_seconds,
             expect_status: self.expect_status,
             timeout_ms: self.timeout_ms,
@@ -450,6 +456,12 @@ impl Config {
             .map_err(|e| crate::error::AppError::Config(format!("{}: {e}", path.display())))?;
         let mut cfg: Config = toml::from_str(&raw)
             .map_err(|e| crate::error::AppError::Config(format!("{}: {e}", path.display())))?;
+
+        // L'environnement prime sur le fichier, y compris apres un
+        // rechargement a chaud : sans cela, un jeton fourni par
+        // l'environnement serait perdu et les ecritures redevenues
+        // ouvertes.
+        cfg.apply_env();
 
         let legacy = std::mem::take(&mut cfg.checks);
         for check in legacy {
