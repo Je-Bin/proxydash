@@ -663,6 +663,7 @@ pub fn spawn_monitor(state: AppState) {
 
             // Send the webhook notifications.
             let notify_config = { state.config.read().await.notify.clone() };
+            let quiet = notify_config.is_quiet();
             for (name, _previous, current) in &transitions {
                 let title = if current == "down" {
                     format!("{} est hors ligne", name)
@@ -670,6 +671,17 @@ pub fn spawn_monitor(state: AppState) {
                     format!("{} est de nouveau en ligne", name)
                 };
                 let message = format!("{} · {}", name, current);
+                let wanted = state
+                    .service_configs
+                    .read()
+                    .await
+                    .iter()
+                    .find(|service| service.name == *name)
+                    .map(|service| service.notify)
+                    .unwrap_or(true);
+                if !wanted || (quiet && current != "down") {
+                    continue;
+                }
                 crate::notify::send(
                     &state.http,
                     &notify_config,
