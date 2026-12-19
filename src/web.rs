@@ -14,6 +14,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(index))
         .route("/kiosk", get(index))
+        .route("/status", get(index))
         .route("/app.css", get(css))
         .route("/app.js", get(js))
         .route("/favicon.svg", get(favicon))
