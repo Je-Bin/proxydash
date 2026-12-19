@@ -62,6 +62,10 @@ Proxmox, il se lance, ca suffit.
 - **Theme automatique et contraste eleve.** Le theme suit l'heure du jour, un mode contraste
   eleve est disponible pour les ecrans de salon.
 - **Resume matinal.** Chaque matin, le webhook recoit le recapitulatif des pannes de la nuit.
+- **Categories colorees.** Chaque categorie peut avoir sa propre icone et sa couleur, dans
+  la barre laterale et au-dessus des groupes.
+- **Latence ICMP.** Une sonde `check = "icmp"` mesure le temps de reponse reseau, ce qui
+  distingue une panne reseau d'une panne applicative.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
 - **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
@@ -126,7 +130,7 @@ interval_seconds = 60
   interval_seconds = 300
 ~~~
 
-- `check` : `http`, `tcp`, `dns` ou `none` pour ne pas sonder.
+- `check` : `http`, `tcp`, `dns`, `icmp` ou `none` pour ne pas sonder.
   Une reponse `401` ou `403` compte comme **en ligne** (le service est vivant, il demande
   simplement des identifiants) : c'est le cas de Plex, Transmission, Home Assistant ou
   authentik dans la plupart des labs.
@@ -292,6 +296,15 @@ Deux vues lighten pour un ecran de salon ou pour partager un etat :
 ~~~text
 http://<dashboard>:8080/status   # sante de tous les services, privee
 http://<dashboard>:8080/kiosk   # grande grille plein ecran
+~~~
+
+## Categories
+
+~~~toml
+[[categories]]
+name = "Media"
+icon = "🎬"
+color = "#f59e0b"
 ~~~
 
 ## Rechargement a chaud
