@@ -247,7 +247,7 @@ pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<Stri
                     payload
                         .get("tag_name")
                         .and_then(|tag| tag.as_str())
-                        .map(|tag| tag.trim_start_matches('v').to_string())
+                        .map(|tag| clean_version(tag))
                 })
         }
         Ok(response) => {
@@ -265,6 +265,24 @@ pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<Stri
         cache.insert(repo.to_string(), (latest.clone(), std::time::Instant::now()));
     }
     latest
+}
+
+/// Nettoie une version brute pour la comparer et l'afficher.
+///
+/// Les depots publient leurs versions de facons diferentes : "v1.2.3",
+/// "1.2.3" ou encore "version/2026.11.1". Les prefixes parasites sont
+/// retires pour ne garder que le numero de version.
+pub fn clean_version(value: &str) -> String {
+    let trimmed = value.trim();
+    let without_prefix = trimmed
+        .strip_prefix("version/")
+        .or_else(|| trimmed.strip_prefix("Version/"))
+        .unwrap_or(trimmed);
+    let without_v = without_prefix
+        .strip_prefix('v')
+        .or_else(|| without_prefix.strip_prefix('V'))
+        .unwrap_or(without_prefix);
+    without_v.to_string()
 }
 
 /// Compare deux versions et indique si la seconde est plus recente.
@@ -419,12 +437,12 @@ pub fn extract_version_from_text(body: &str) -> Option<String> {
 
     // Version d'un projet embarque, comme versionFamily: "2026.8".
     if let Some(token) = find_after_keyword(body, "versionfamily") {
-        return Some(token);
+        return Some(clean_version(&token));
     }
 
     // Version declares apres un mot "version" ou "Version".
     if let Some(token) = find_after_keyword(body, "version") {
-        return Some(token);
+        return Some(clean_version(&token));
     }
 
     // Version portee par les URL des ressources statiques, comme
@@ -554,7 +572,9 @@ async fn fetch_json_version(
         Some(path) => crate::services::extract_json_path(&payload, path),
         None => crate::services::extract_version(&payload, None),
     };
-    let version = version.filter(|value| looks_like_version(&value));
+    let version = version
+        .map(|value| clean_version(&value))
+        .filter(|value| looks_like_version(&value));
     let update = crate::services::extract_update(&payload, None);
     Some((version, update))
 }
@@ -658,6 +678,13 @@ mod tests {
     fn extract_from_asset_url() {
         let body = "<link href=\"/css/tautulli.css?v2.19.2\" rel=\"stylesheet\">";
         assert_eq!(extract_version_from_text(body).as_deref(), Some("2.19.2"));
+    }
+
+    #[test]
+    fn clean_version_prefixes() {
+        assert_eq!(clean_version("v1.2.3"), "1.2.3");
+        assert_eq!(clean_version("version/2026.11.1"), "2026.11.1");
+        assert_eq!(clean_version("35.0.4"), "35.0.4");
     }
 
     #[test]
