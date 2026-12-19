@@ -56,25 +56,37 @@ pub struct Family {
 pub const FAMILIES: &[Family] = &[
     Family {
         match_name: "sonarr",
-        probes: &[Probe { path: "/api/v3/system/status", json_path: Some("version") }],
+        probes: &[
+            Probe { path: "/api/v3/system/status", json_path: Some("version") },
+            Probe { path: "/api/v2/system/status", json_path: Some("version") },
+        ],
         repo: Some("Sonarr/Sonarr"),
         html: true,
     },
     Family {
         match_name: "radarr",
-        probes: &[Probe { path: "/api/v3/system/status", json_path: Some("version") }],
+        probes: &[
+            Probe { path: "/api/v3/system/status", json_path: Some("version") },
+            Probe { path: "/api/v2/system/status", json_path: Some("version") },
+        ],
         repo: Some("Radarr/Radarr"),
         html: true,
     },
     Family {
         match_name: "prowlarr",
-        probes: &[Probe { path: "/api/v1/system/status", json_path: Some("version") }],
+        probes: &[
+            Probe { path: "/api/v1/system/status", json_path: Some("version") },
+            Probe { path: "/api/v3/system/status", json_path: Some("version") },
+        ],
         repo: Some("Prowlarr/Prowlarr"),
         html: true,
     },
     Family {
         match_name: "lidarr",
-        probes: &[Probe { path: "/api/v1/system/status", json_path: Some("version") }],
+        probes: &[
+            Probe { path: "/api/v1/system/status", json_path: Some("version") },
+            Probe { path: "/api/v3/system/status", json_path: Some("version") },
+        ],
         repo: Some("Lidarr/Lidarr"),
         html: true,
     },
