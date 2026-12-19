@@ -24,7 +24,12 @@ pub struct AppState {
     pub config: Arc<RwLock<Config>>,
     /// Effective service list: the file configuration, or the demo stack.
     pub service_configs: Arc<RwLock<Vec<crate::config::ServiceConfig>>>,
-    pub backend: Backend,
+    /// Cluster Proxmox, echangeable a chaud quand la connexion change.
+    pub backend: Arc<std::sync::RwLock<Backend>>,
+    /// Derniere erreur rencontree en interrogeant le cluster.
+    pub proxmox_error: Arc<std::sync::RwLock<Option<String>>>,
+    /// Memoire utilisee par le processus.
+    pub rss: crate::metrics::RssCache,
     pub metrics: Arc<RwLock<HashMap<String, MetricHistory>>>,
     pub services: Arc<RwLock<Vec<ServiceState>>>,
     pub guest_states: Arc<RwLock<HashMap<(String, u64), String>>>,
@@ -147,7 +152,9 @@ impl AppState {
         Self {
             config: Arc::new(RwLock::new(config.as_ref().clone())),
             service_configs: Arc::new(RwLock::new(service_configs)),
-            backend,
+            backend: Arc::new(std::sync::RwLock::new(backend)),
+            proxmox_error: Arc::new(std::sync::RwLock::new(None)),
+            rss: crate::metrics::RssCache::default(),
             metrics: Arc::new(RwLock::new(HashMap::new())),
             services: Arc::new(RwLock::new(services)),
             guest_states: Arc::new(RwLock::new(HashMap::new())),
@@ -164,10 +171,45 @@ impl AppState {
         let _ = self.events.send(event);
     }
 
+    /// Copie du backend courant, pour l'interroger sans bloquer.
+    pub fn backend(&self) -> Backend {
+        self.backend
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| Backend::unavailable())
+    }
+
+    /// Remplace le backend Proxmox, par exemple apres une connexion.
+    pub fn set_backend(&self, backend: Backend) {
+        if let Ok(mut guard) = self.backend.write() {
+            *guard = backend;
+        }
+    }
+
+    /// Memoire du processus, en octets.
+    pub fn rss_bytes(&self) -> Option<u64> {
+        self.rss.get()
+    }
+
+    /// Note l'erreur du cluster pour l'afficher dans l'interface.
+    pub fn set_proxmox_error(&self, error: Option<String>) {
+        if let Ok(mut guard) = self.proxmox_error.write() {
+            *guard = error;
+        }
+    }
+
+    /// Derniere erreur du cluster.
+    pub fn proxmox_error(&self) -> Option<String> {
+        self.proxmox_error
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
     /// Apply a new configuration, keeping the history of the services that stay.
     pub async fn apply_config(&self, config: Arc<Config>) {
         let mut configs = config.services.clone();
-        if configs.is_empty() && self.backend.is_demo() {
+        if configs.is_empty() && self.backend().is_demo() {
             configs = crate::proxmox::demo::demo_services();
         }
 
@@ -316,13 +358,13 @@ impl AppState {
     }
 
     async fn collect_metrics(&self) -> Result<(), AppError> {
-        let nodes = self.backend.nodes().await?;
+        let nodes = self.backend().nodes().await?;
         for node in &nodes {
             let name = match &node.node {
                 Some(n) => n.clone(),
                 None => continue,
             };
-            let status = match self.backend.node_status(&name).await {
+            let status = match self.backend().node_status(&name).await {
                 Ok(s) => s,
                 Err(e) => {
                     tracing::debug!("node status {name} failed: {e}");
@@ -357,7 +399,7 @@ impl AppState {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
-            let guests = match self.backend.guests().await {
+            let guests = match self.backend().guests().await {
                 Ok(g) => g,
                 Err(e) => {
                     tracing::debug!("guest watch failed: {e}");
@@ -401,7 +443,7 @@ impl AppState {
         let mut seen: Vec<String> = Vec::new();
         loop {
             ticker.tick().await;
-            let nodes = match self.backend.nodes().await {
+            let nodes = match self.backend().nodes().await {
                 Ok(n) => n,
                 Err(_) => continue,
             };
@@ -411,7 +453,7 @@ impl AppState {
                     Some(n) => n,
                     None => continue,
                 };
-                let tasks = match self.backend.tasks(&name, 20).await {
+                let tasks = match self.backend().tasks(&name, 20).await {
                     Ok(t) => t,
                     Err(_) => continue,
                 };

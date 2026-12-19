@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::config::{ServiceConfig, WidgetConfig};
+use crate::config::{ProxmoxConfig, ServiceConfig, WidgetConfig};
 
 fn escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
@@ -162,6 +162,62 @@ pub fn upsert(path: &Path, service: &ServiceConfig) -> Result<(), String> {
         out.push_str(&block);
     }
     std::fs::write(path, out).map_err(|e| e.to_string())
+}
+
+
+/// Ecrit ou met a jour la section [proxmox] du fichier de configuration.
+///
+/// Les autres sections et les commentaires de l'utilisateur sont conserves.
+pub fn set_proxmox(path: &Path, proxmox: &ProxmoxConfig) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+
+    let mut block = String::from("[proxmox]\n");
+    block.push_str(&format!("endpoint = \"{}\"\n", escape(&proxmox.endpoint)));
+    if !proxmox.token_id.is_empty() {
+        block.push_str(&format!("token_id = \"{}\"\n", escape(&proxmox.token_id)));
+    }
+    if !proxmox.secret.is_empty() {
+        block.push_str(&format!("secret = \"{}\"\n", escape(&proxmox.secret)));
+    }
+    if !proxmox.username.is_empty() {
+        block.push_str(&format!("username = \"{}\"\n", escape(&proxmox.username)));
+    }
+    if !proxmox.password.is_empty() {
+        block.push_str(&format!("password = \"{}\"\n", escape(&proxmox.password)));
+    }
+    block.push_str(&format!("verify_tls = {}\n", proxmox.verify_tls));
+    block.push_str(&format!("demo = {}\n", proxmox.demo));
+
+    // Retire l'ancienne section [proxmox] si elle existe.
+    let mut out: Vec<String> = Vec::new();
+    let mut skipping = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[proxmox]" {
+            skipping = true;
+            continue;
+        }
+        if skipping {
+            // La section se termine a la prochaine table de premier niveau.
+            if trimmed.starts_with('[') && !trimmed.starts_with("[[services") {
+                skipping = false;
+                out.push(String::new());
+            } else {
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+
+    let mut result = out.join("\n");
+    while result.ends_with('\n') {
+        result.pop();
+    }
+    result.push('\n');
+    result.push('\n');
+    result.push_str(&block);
+
+    std::fs::write(path, result).map_err(|e| e.to_string())
 }
 
 /// Remove a service from the file.

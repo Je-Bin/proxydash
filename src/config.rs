@@ -129,6 +129,12 @@ pub struct ProxmoxConfig {
     pub token_id: String,
     #[serde(default)]
     pub secret: String,
+    /// Identifiant du compte Proxmox, utilise quand aucun jeton n'est fourni.
+    #[serde(default)]
+    pub username: String,
+    /// Mot de passe du compte Proxmox, utilise quand aucun jeton n'est fourni.
+    #[serde(default)]
+    pub password: String,
     #[serde(default = "default_false")]
     pub verify_tls: bool,
     #[serde(default = "default_false")]
@@ -141,6 +147,8 @@ impl Default for ProxmoxConfig {
             endpoint: default_endpoint(),
             token_id: String::new(),
             secret: String::new(),
+            username: String::new(),
+            password: String::new(),
             verify_tls: false,
             demo: false,
         }
@@ -472,6 +480,12 @@ impl Config {
         if let Ok(v) = std::env::var("PROXYDASH_SECRET") {
             self.proxmox.secret = v;
         }
+        if let Ok(v) = std::env::var("PROXYDASH_USERNAME") {
+            self.proxmox.username = v;
+        }
+        if let Ok(v) = std::env::var("PROXYDASH_PASSWORD") {
+            self.proxmox.password = v;
+        }
         if let Ok(v) = std::env::var("PROXYDASH_DEMO") {
             self.proxmox.demo = matches!(v.to_lowercase().as_str(), "1" | "true" | "yes");
         }
@@ -489,9 +503,13 @@ impl Config {
         if self.proxmox.endpoint.is_empty() {
             return Ok(());
         }
-        if self.proxmox.token_id.is_empty() || self.proxmox.secret.is_empty() {
+        let has_token = !self.proxmox.token_id.trim().is_empty()
+            && !self.proxmox.secret.trim().is_empty();
+        let has_login = !self.proxmox.username.trim().is_empty()
+            && !self.proxmox.password.is_empty();
+        if !has_token && !has_login {
             return Err(crate::error::AppError::Config(
-                "proxmox.token_id and proxmox.secret are required when an endpoint is set".to_string(),
+                "proxmox.token_id and proxmox.secret, or proxmox.username and proxmox.password, are required when an endpoint is set".to_string(),
             ));
         }
         Ok(())

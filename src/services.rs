@@ -66,6 +66,10 @@ pub struct ServiceState {
     pub widgets: Vec<WidgetState>,
     /// Version of the application, read from its API when configured.
     pub version: Option<String>,
+    /// Latest version published upstream, used to detect updates.
+    pub version_latest: Option<String>,
+    /// Where the version was read from.
+    pub version_source: Option<String>,
     /// True when the application reports that an update is available.
     pub update_available: Option<bool>,
     /// Proxmox guest hosting this application, when one is configured.
@@ -112,6 +116,8 @@ impl ServiceState {
             total_count: 0,
             widgets,
             version: None,
+            version_latest: None,
+            version_source: None,
             update_available: None,
             guest: None,
             ha_problems: None,
@@ -553,40 +559,92 @@ async fn fetch_home_assistant(
     }
 }
 
-/// Read the version and update status of an application.
-async fn fetch_version(client: &reqwest::Client, cfg: &ServiceConfig) -> (Option<String>, Option<bool>) {
-    let url = match &cfg.version_url {
-        Some(url) => url,
-        None => return (None, None),
-    };
-    let timeout = Duration::from_millis(cfg.timeout_ms.max(500));
-    let mut request = client.get(url);
-    if let Some(header) = &cfg.version_header {
-        if let Some((name, value)) = header.split_once(':') {
-            request = request.header(name.trim(), value.trim());
+/// Calcule la grille de disponibilite d'un service.
+///
+/// La grille contient des lignes de 24 cases, une par heure, de la plus
+/// ancienne a la plus recente. Une case vaut None quand aucune mesure n'a
+/// ete prise pendant cette heure.
+pub fn heatmap_grid(buckets: &VecDeque<CheckBucket>, hours: usize) -> Vec<Vec<Option<f64>>> {
+    let now = now_ts();
+    let mut cells: Vec<Option<f64>> = Vec::with_capacity(hours);
+
+    for index in (0..hours).rev() {
+        let start = now - (index as i64 + 1) * 3600;
+        let end = now - index as i64 * 3600;
+        let mut ok = 0u32;
+        let mut total = 0u32;
+        for bucket in buckets {
+            if bucket.ts >= start && bucket.ts < end {
+                ok += bucket.ok;
+                total += bucket.total;
+            }
         }
+        cells.push(if total == 0 { None } else { Some(ok as f64 / total as f64) });
     }
 
-    match tokio::time::timeout(timeout, request.send()).await {
-        Ok(Ok(response)) => {
-            if !response.status().is_success() {
-                return (None, None);
+    cells
+        .chunks(24)
+        .map(|chunk| chunk.to_vec())
+        .collect()
+}
+
+/// Calcule le rapport de disponibilite d'un mois.
+///
+/// Chaque ligne contient la disponibilite, le nombre de controles, les
+/// incidents et le temps d'indisponibilite de chaque service.
+pub async fn monthly_report(state: &AppState, month: &str) -> Vec<serde_json::Value> {
+    let (year, month_number) = match month.split_once('-') {
+        Some((year, month)) => (
+            year.parse::<i32>().unwrap_or(1970),
+            month.parse::<u32>().unwrap_or(1).clamp(1, 12),
+        ),
+        None => (1970, 1),
+    };
+    let start = chrono::NaiveDate::from_ymd_opt(year, month_number, 1)
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .and_then(|date| date.and_local_timezone(chrono::Local).single())
+        .map(|date| date.timestamp())
+        .unwrap_or(0);
+    let end = chrono::NaiveDate::from_ymd_opt(
+        if month_number == 12 { year + 1 } else { year },
+        if month_number == 12 { 1 } else { month_number + 1 },
+        1,
+    )
+    .and_then(|date| date.and_hms_opt(0, 0, 0))
+    .and_then(|date| date.and_local_timezone(chrono::Local).single())
+    .map(|date| date.timestamp())
+    .unwrap_or(start);
+
+    let services = { state.services.read().await.clone() };
+    let incidents = { state.incidents.read().await.clone() };
+
+    services
+        .iter()
+        .map(|service| {
+            let mut ok = 0u32;
+            let mut total = 0u32;
+            for bucket in &service.buckets {
+                if bucket.ts >= start && bucket.ts < end {
+                    ok += bucket.ok;
+                    total += bucket.total;
+                }
             }
-            let body = match response.text().await {
-                Ok(body) => body,
-                Err(_) => return (None, None),
-            };
-            let payload: serde_json::Value = match serde_json::from_str(&body) {
-                Ok(payload) => payload,
-                Err(_) => return (None, None),
-            };
-            (
-                extract_version(&payload, cfg.version_path.as_deref()),
-                extract_update(&payload, cfg.update_path.as_deref()),
-            )
-        }
-        _ => (None, None),
-    }
+            let related: Vec<&crate::state::Incident> = incidents
+                .iter()
+                .filter(|incident| incident.service == service.name && incident.start >= start)
+                .collect();
+            let downtime: i64 = related.iter().filter_map(|i| i.duration).sum();
+            serde_json::json!({
+                "service": service.name,
+                "group": service.group,
+                "availability": if total > 0 { ok as f64 / total as f64 * 100.0 } else { 100.0 },
+                "checks": total,
+                "incidents": related.len(),
+                "downtime": downtime,
+                "current": service.status,
+            })
+        })
+        .collect()
 }
 
 /// Background task probing every service and refreshing its widgets.
@@ -594,7 +652,7 @@ pub fn spawn_monitor(state: AppState) {
     tokio::spawn(async move {
         let client = state.http.clone();
 
-        let demo = state.backend.is_demo();
+        let demo = state.backend().is_demo();
         let mut ticker = tokio::time::interval(Duration::from_secs(3));
         loop {
             ticker.tick().await;
@@ -630,23 +688,43 @@ pub fn spawn_monitor(state: AppState) {
                     } else {
                         probe(&client, &cfg).await
                     };
-                    let (version, update) = if demo {
-                        (None, None)
+                    let (version, version_latest, version_source, update) = if demo {
+                        (None, None, None, None)
                     } else {
-                        fetch_version(&client, &cfg).await
+                        let detected = crate::version::detect_with_html(
+                            &client,
+                            &cfg,
+                            Duration::from_millis(cfg.timeout_ms.max(500)),
+                        )
+                        .await;
+                        (
+                            detected.version,
+                            detected.latest,
+                            detected.source,
+                            detected.update_available,
+                        )
                     };
                     let (problems, entities) = if demo {
                         (None, None)
                     } else {
                         fetch_home_assistant(&client, &cfg).await
                     };
-                    (cfg, outcome, version, update, problems, entities)
+                    (
+                        cfg,
+                        outcome,
+                        version,
+                        version_latest,
+                        version_source,
+                        update,
+                        problems,
+                        entities,
+                    )
                 }
             });
             let results = futures_util::future::join_all(handles).await;
 
             // Resolve the Proxmox guests so the tiles can offer a reboot.
-            if state.backend.is_available() {
+            if state.backend().is_available() {
                 let wanted: Vec<(String, Option<String>)> = state
                     .service_configs
                     .read()
@@ -654,7 +732,7 @@ pub fn spawn_monitor(state: AppState) {
                     .iter()
                     .map(|cfg| (cfg.name.clone(), cfg.proxmox_guest.clone()))
                     .collect();
-                if let Ok(guests) = state.backend.guests().await {
+                if let Ok(guests) = state.backend().guests().await {
                     let mut guard = state.services.write().await;
                     for service in guard.iter_mut() {
                         let target = wanted
@@ -683,11 +761,19 @@ pub fn spawn_monitor(state: AppState) {
             let mut transitions: Vec<(String, String, String)> = Vec::new();
             {
                 let mut guard = state.services.write().await;
-                for (cfg, outcome, version, update, problems, entities) in results {
+                for (cfg, outcome, version, version_latest, version_source, update, problems, entities) in
+                    results
+                {
                     if let Some(entry) = guard.iter_mut().find(|s| s.name == cfg.name) {
                         let limit = state.config.read().await.dashboard.history_limit.min(180);
                         if version.is_some() {
                             entry.version = version;
+                        }
+                        if version_latest.is_some() {
+                            entry.version_latest = version_latest;
+                        }
+                        if version_source.is_some() {
+                            entry.version_source = version_source;
                         }
                         if update.is_some() {
                             entry.update_available = update;

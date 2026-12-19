@@ -39,6 +39,7 @@
     palette: { items: [], index: 0 },
     refreshTimer: null,
     pollTimer: null,
+    drawerToken: 0,
   };
 
   /* ---------------- helpers ---------------- */
@@ -280,9 +281,9 @@
     return (
       '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + id + '"' +
       (color ? ' style="--cat:' + escapeHtml(color) + '"' : '') + '>' +
-      '<span class="ico">' + icon + '</span>' +
+      '<span class="ico">' + escapeHtml(icon) + '</span>' +
       '<span>' + escapeHtml(label) + '</span>' +
-      (health ? '<span class="dot ' + health + '"></span>' : '') +
+      '<span class="dot-col">' + (health ? '<span class="dot ' + health + '"></span>' : '') + '</span>' +
       '<span class="count">' + (count === undefined ? '' : count) + '</span></button>'
     );
   }
@@ -302,10 +303,10 @@
       navItem('incidents', '⚑', 'Incidents', (state.incidents || []).length, openIncidents ? 'ko' : 'ok'),
     );
     items.push(navItem('report', '📈', 'Rapport de disponibilite', services.length));
+    items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
     if (state.configWritable) {
       items.push(navItem('manage', '⚙', 'Gerer les applications', services.length));
     }
-    items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
     if (down) items.push(navItem('problems', '⚠', 'Problèmes', down, 'ko'));
     items.push('<div class="nav-sep">Categories</div>');
     groups.forEach((group) => {
@@ -324,17 +325,16 @@
         ),
       );
     });
-    if (data.server.proxmox !== false) {
-      items.push('<div class="nav-sep">Infrastructure</div>');
-      items.push(
-        navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
-      );
-    }
+    items.push('<div class="nav-sep">Infrastructure</div>');
+    items.push(
+      navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
+    );
     $('#nav').innerHTML = items.join('');
 
     $('#side-services').textContent = totals.services || 0;
     $('#side-up').textContent = totals.services_up || 0;
     $('#side-pve').textContent = (totals.online || 0) + ' / ' + (totals.nodes || 0);
+    $('#side-ram').textContent = fmtBytes((data.server || {}).rss_bytes);
     $('#side-version').textContent = 'Proxydash ' + (data.server.version || '');
   }
 
@@ -567,8 +567,12 @@
             .map((service) => {
               const dot =
                 service.status === 'up' ? 'ok' : service.status === 'down' ? 'ko' : 'warn';
-              const version = service.version ? 'v' + service.version : '—';
-              const update = service.update_available ? ' <span class="version update">MAJ</span>' : '';
+              const version = service.version
+                ? '<span class="version">v' + escapeHtml(service.version) + '</span>'
+                : '—';
+              const update = service.update_available
+                ? ' <span class="version update">↑ MAJ</span>'
+                : '';
               return (
                 '<div class="compact-row" data-name="' + escapeHtml(service.name) + '">' +
                 '<span class="dot ' + dot + '"></span>' +
@@ -786,13 +790,45 @@
       : '<p class="empty">Aucune tache recente.</p>';
   }
 
+  const PVE_COMMANDS = [
+    'pveum user add proxydash@pve',
+    'pveum aclmod / -user proxydash@pve -role PVEAuditor',
+    'pveum user token add proxydash@pve proxydash --privsep 0',
+  ];
+
+  function renderPveSetup(data) {
+    const server = (data && data.server) || {};
+    const configured = server.proxmox !== false;
+    const connected = configured && server.proxmox_connected !== false;
+    const commands = $('#pve-setup-cmds');
+    if (commands) {
+      commands.innerHTML = configured
+        ? ''
+        : PVE_COMMANDS.map((cmd) => '<code class="cmd">' + escapeHtml(cmd) + '</code>').join('');
+    }
+    const intro = $('#pve-setup-intro');
+    if (intro) {
+      intro.textContent = !configured
+        ? "Aucun cluster Proxmox n'est configure. Executez les trois commandes ci-dessous sur le noeud Proxmox, puis collez l'identifiant du jeton et son secret dans la modale Parametres."
+        : 'Connexion au cluster impossible: ' + (server.proxmox_error || 'erreur inconnue') +
+          ". Verifiez l'endpoint et le jeton dans la modale Parametres.";
+    }
+    const sub = $('#pve-setup-sub');
+    if (sub) sub.textContent = configured ? 'Connexion a verifier' : 'Cluster non configure';
+    const setup = $('#pve-setup');
+    if (setup) setup.hidden = connected;
+    const grid = $('#view-proxmox .grid');
+    if (grid) grid.hidden = !connected;
+  }
+
   function renderProxmox(data) {
-    if (data.server && data.server.proxmox === false) {
-      $('#pve-empty').hidden = false;
-      $('#pve-sub').textContent = 'non configure';
+    renderPveSetup(data);
+    const server = data.server || {};
+    const connected = server.proxmox !== false && server.proxmox_connected !== false;
+    if (!connected) {
+      $('#pve-sub').textContent = server.proxmox === false ? 'non configure' : 'connexion impossible';
       return;
     }
-    $('#pve-empty').hidden = true;
     renderCluster(data);
     renderNodes(data);
     renderGuests(data);
@@ -826,9 +862,6 @@
   }
 
   function switchView(view, group) {
-    if (view === 'proxmox' && state.data && state.data.server.proxmox === false) {
-      view = 'apps';
-    }
     state.view = view;
     if (group !== undefined) state.group = group;
     $('#view-apps').hidden = view !== 'apps';
@@ -939,7 +972,7 @@
     }
   }
 
-  function openServiceDrawer(name) {
+  async function openServiceDrawer(name) {
     const service = ((state.data && state.data.services) || []).find((item) => item.name === name);
     if (!service) return;
     $('#drawer-title').textContent = service.name;
@@ -954,6 +987,9 @@
       ['Adresse', service.url || '—'],
       ['Sonde', service.status === 'none' ? 'aucune' : service.status],
       ['Tags', (service.tags || []).join(', ') || '—'],
+      ['Version', service.version || '—'],
+      ['Derniere version', service.version_latest || '—'],
+      ['Source', service.version_source || '—'],
     ];
     const widgets = (service.widgets || [])
       .map(
@@ -978,14 +1014,31 @@
         .join('') +
       '</div>' +
       (widgets ? '<h4 class="drawer-sub">Donnees en direct</h4><div class="detail-grid">' + widgets + '</div>' : '') +
-      '<h4 class="drawer-sub">Disponibilite sur 7 jours</h4>' + heatmap(service.buckets || [], 168) +
-      '<h4 class="drawer-sub">Disponibilite sur 24 heures</h4>' + heatmap(service.buckets || [], 24) +
+      '<h4 class="drawer-sub">Disponibilite sur 7 jours</h4><div id="drawer-heat-7d"><p class="hint">Chargement de la disponibilite...</p></div>' +
+      '<h4 class="drawer-sub">Disponibilite sur 24 heures</h4><div id="drawer-heat-24h"><p class="hint">Chargement de la disponibilite...</p></div>' +
       message +
       '<div class="spark-box"><small>Disponibilite</small>' + sparkline(service.history || []) + '</div>';
 
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
     $('#scrim').hidden = false;
+
+    const token = ++state.drawerToken;
+    const week = await fetchHeatmap(service.name, 168);
+    const day = await fetchHeatmap(service.name, 24);
+    if (token !== state.drawerToken) return;
+    const weekHolder = $('#drawer-heat-7d');
+    if (weekHolder) {
+      weekHolder.innerHTML = week === null
+        ? '<p class="hint">Disponibilite indisponible.</p>'
+        : heatmapGrid(week);
+    }
+    const dayHolder = $('#drawer-heat-24h');
+    if (dayHolder) {
+      dayHolder.innerHTML = day === null
+        ? '<p class="hint">Disponibilite indisponible.</p>'
+        : heatmapGrid(day);
+    }
   }
 
   async function openGuestDrawer(kind, vmid) {
@@ -1100,6 +1153,7 @@
   }
 
   function closeDrawer() {
+    state.drawerToken += 1;
     $('#drawer').classList.remove('open');
     $('#drawer').setAttribute('aria-hidden', 'true');
     $('#scrim').hidden = true;
@@ -1485,11 +1539,10 @@
       state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
       applySettings();
     });
-    $('#settings-btn').addEventListener('click', () => {
-      $('#settings').hidden = false;
-      const token = $('#set-token');
-      if (token) token.value = sessionStorage.getItem(TOKEN_KEY) || '';
-    });
+    $('#settings-btn').addEventListener('click', () => openSettings(false));
+    $('#pve-test').addEventListener('click', testProxmox);
+    $('#pve-save').addEventListener('click', saveProxmox);
+    $('#pve-configure').addEventListener('click', () => openSettings(true));
     $('#settings-close').addEventListener('click', () => {
       $('#settings').hidden = true;
     });
@@ -1716,7 +1769,7 @@
         return;
       }
       if (key === '?' || (key === '/' && event.shiftKey)) {
-        $('#settings').hidden = false;
+        openSettings(false);
         return;
       }
     });
@@ -1880,36 +1933,25 @@
 
   /* ---------------- heatmap ---------------- */
 
-  function heatmap(buckets, hours) {
-    const data = buckets || [];
-    const now = Math.floor(Date.now() / 1000);
-    const cells = [];
-    for (let index = hours - 1; index >= 0; index -= 1) {
-      const start = now - (index + 1) * 3600;
-      const end = now - index * 3600;
-      let ok = 0;
-      let total = 0;
-      data.forEach((bucket) => {
-        if (bucket.ts >= start && bucket.ts < end) {
-          ok += bucket.ok;
-          total += bucket.total;
-        }
-      });
-      cells.push(total === 0 ? -1 : ok / total);
-    }
-    const rows = [];
-    for (let index = 0; index < cells.length; index += 24) {
-      rows.push(cells.slice(index, index + 24));
-    }
+  function heatmapGrid(grid) {
+    const rows = Array.isArray(grid) ? grid : [];
     const html = rows
       .map((row) => {
-        const line = row
+        const cells = (Array.isArray(row) ? row : [])
           .map((ratio) => {
-            const cls = ratio < 0 ? '' : ratio === 1 ? ' ok' : ratio > 0.5 ? ' partial' : ' ko';
+            const value = ratio === null || ratio === undefined ? null : Number(ratio);
+            const cls =
+              value === null || isNaN(value)
+                ? ''
+                : value >= 1
+                  ? ' ok'
+                  : value > 0.5
+                    ? ' partial'
+                    : ' ko';
             return '<span class="heat-cell' + cls + '"></span>';
           })
           .join('');
-        return '<div class="heat-row">' + line + '</div>';
+        return '<div class="heat-row">' + cells + '</div>';
       })
       .join('');
     return (
@@ -1923,6 +1965,147 @@
     );
   }
 
+  async function fetchHeatmap(name, hours) {
+    try {
+      const response = await fetch(
+        '/api/services/' + encodeURIComponent(name) + '/heatmap?hours=' + hours,
+      );
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const payload = await response.json();
+      return payload && Array.isArray(payload.grid) ? payload.grid : [];
+    } catch (err) {
+      return null;
+    }
+  }
+
+
+  /* ---------------- parametres proxmox ---------------- */
+
+  const pveValue = (selector) => {
+    const field = $(selector);
+    return field ? String(field.value || '').trim() : '';
+  };
+
+  function setPveStatus(kind, message) {
+    const status = $('#pve-status');
+    if (!status) return;
+    status.className = 'hint' + (kind ? ' ' + kind : '');
+    status.textContent = message || '';
+  }
+
+  function proxmoxPayload() {
+    const payload = {
+      endpoint: pveValue('#pve-endpoint'),
+      verify_tls: Boolean($('#pve-verify-tls') && $('#pve-verify-tls').checked),
+    };
+    const tokenId = pveValue('#pve-token-id');
+    const secret = pveValue('#pve-secret');
+    const username = pveValue('#pve-username');
+    const password = pveValue('#pve-password');
+    if (tokenId) payload.token_id = tokenId;
+    if (secret) payload.secret = secret;
+    if (username) payload.username = username;
+    if (password) payload.password = password;
+    return payload;
+  }
+
+  async function loadProxmoxStatus() {
+    try {
+      const response = await fetch('/api/proxmox/status');
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+      const endpoint = payload.endpoint ? String(payload.endpoint) : '';
+      const field = $('#pve-endpoint');
+      if (field && endpoint && !field.value) field.value = endpoint;
+      if (payload.connected) {
+        const cluster = payload.cluster || {};
+        const nodes = (cluster.nodes || []).length;
+        setPveStatus(
+          'ok',
+          'Connexion active au cluster ' + (cluster.name || 'Proxmox') + ' (' + nodes + ' noeud(s)).',
+        );
+      } else if (payload.configured) {
+        setPveStatus('ko', payload.error || 'Cluster configure mais injoignable.');
+      } else {
+        setPveStatus('', 'Aucun cluster Proxmox configure.');
+      }
+    } catch (err) {
+      setPveStatus('ko', 'Statut Proxmox indisponible: ' + err.message);
+    }
+  }
+
+  async function testProxmox() {
+    const button = $('#pve-test');
+    if (button) button.disabled = true;
+    setPveStatus('', 'Test de connexion en cours...');
+    try {
+      const response = await fetch('/api/proxmox/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proxmoxPayload()),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+      if (payload.ok) {
+        const cluster = payload.cluster || {};
+        setPveStatus(
+          'ok',
+          'Connexion reussie: cluster ' + (cluster.name || 'Proxmox') + ', ' +
+            (cluster.nodes || []).length + ' noeud(s).',
+        );
+        toast('ok', 'Connexion Proxmox reussie', cluster.name || 'cluster');
+      } else {
+        setPveStatus('ko', payload.error || 'Connexion refusee.');
+      }
+    } catch (err) {
+      setPveStatus('ko', err.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function saveProxmox() {
+    const button = $('#pve-save');
+    if (button) button.disabled = true;
+    try {
+      const response = await fetch('/api/proxmox/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proxmoxPayload()),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+      if (payload.ok) {
+        setPveStatus('ok', 'Configuration Proxmox enregistree.');
+        toast('ok', 'Proxmox configure', 'Connexion enregistree dans la configuration.');
+        await refresh();
+      } else {
+        setPveStatus('ko', payload.error || 'Enregistrement impossible.');
+        toast('ko', 'Enregistrement impossible', payload.error || 'configuration non modifiable');
+      }
+    } catch (err) {
+      setPveStatus('ko', err.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function openSettings(proxmox) {
+    $('#settings').hidden = false;
+    const token = $('#set-token');
+    if (token) {
+      try {
+        token.value = sessionStorage.getItem(TOKEN_KEY) || '';
+      } catch (err) {
+        token.value = '';
+      }
+    }
+    loadProxmoxStatus();
+    if (proxmox) {
+      const section = $('#pve-settings');
+      if (section && section.scrollIntoView) section.scrollIntoView({ block: 'nearest' });
+    }
+  }
 
   /* ---------------- rapport ---------------- */
 
@@ -1975,30 +2158,9 @@
   }
 
   function exportReportCsv() {
-    const report = state.report;
-    if (!report || !report.rows) return;
-    const header = ['service', 'categorie', 'disponibilite_pct', 'incidents', 'indisponible_secondes', 'etat'];
-    const lines = [header.join(',')];
-    report.rows.forEach((row) => {
-      const cells = [
-        row.service,
-        row.group || '',
-        row.availability.toFixed(3),
-        row.incidents || 0,
-        row.downtime || 0,
-        row.current || '',
-      ];
-      lines.push(cells.map((cell) => '"' + String(cell).replace(/"/g, '""') + '"').join(','));
-    });
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'proxydash-disponibilite-' + report.month + '.csv';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(link.href);
-    toast('ok', 'Export CSV', report.rows.length + ' services exportes');
+    const field = $('#report-month');
+    const month = field && field.value ? field.value : currentMonth();
+    window.location.href = '/api/report.csv?month=' + encodeURIComponent(month);
   }
 
   /* ---------------- boot ---------------- */

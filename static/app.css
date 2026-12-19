@@ -42,6 +42,9 @@
 
 html, body { margin: 0; padding: 0; min-height: 100%; }
 
+/* aucun defilement horizontal de la page */
+html { overflow-x: hidden; }
+
 body {
   background:
     radial-gradient(1200px 700px at 8% -10%, rgba(99, 102, 241, 0.22), transparent 60%),
@@ -197,18 +200,31 @@ kbd {
   align-self: start;
   max-height: calc(100vh - 96px);
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   display: grid;
   gap: 16px;
   padding: 4px 2px;
+  min-width: 0;
 }
 
-.nav { display: grid; gap: 2px; }
+.nav { display: grid; gap: 2px; min-width: 0; }
+
+/* aucune barre de defilement visible */
+.sidebar, .drawer, .journal, .palette-results, .settings-box { scrollbar-width: none; }
+.sidebar::-webkit-scrollbar,
+.drawer::-webkit-scrollbar,
+.journal::-webkit-scrollbar,
+.palette-results::-webkit-scrollbar,
+.settings-box::-webkit-scrollbar { display: none; }
 
 .nav-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 10px 40px;
   align-items: center;
   gap: 10px;
   width: 100%;
+  min-width: 0;
   padding: 9px 11px;
   font: inherit;
   font-size: 13px;
@@ -229,14 +245,14 @@ kbd {
 }
 .nav-item .ico { width: 16px; text-align: center; font-size: 14px; flex: none; color: var(--cat, currentColor); }
 .nav-item > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-item .count { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.nav-item .dot { margin-left: auto; }
-.nav-item .dot + .count { margin-left: 8px; }
+.nav-item .dot-col { display: grid; place-items: center; min-width: 0; }
+.nav-item .count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; overflow: hidden; text-overflow: ellipsis; }
 .nav-sep { margin: 10px 4px 4px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); opacity: 0.7; }
 
 .side-foot {
   display: grid;
   gap: 6px;
+  min-width: 0;
   padding: 12px;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -249,7 +265,7 @@ kbd {
 /* ---------- views ---------- */
 
 .content { min-width: 0; display: grid; gap: 18px; }
-.view { display: grid; gap: 16px; align-content: start; }
+.view { display: grid; gap: 16px; align-content: start; min-width: 0; }
 .view[hidden] { display: none; }
 
 .view-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -475,6 +491,21 @@ kbd {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--gap);
+}
+
+.grid[hidden] { display: none; }
+
+.cmd-list { display: grid; gap: 6px; margin: 10px 0; }
+.cmd {
+  display: block;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  white-space: pre;
+  overflow-x: auto;
 }
 
 .span-4 { grid-column: span 4; }
@@ -765,7 +796,7 @@ kbd {
 .palette-row:hover, .palette-row.sel { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .palette-row small { color: var(--muted); font-size: 11px; }
 .palette-empty { padding: 16px; text-align: center; color: var(--muted); font-size: 12.5px; }
-.settings-box { gap: 14px; }
+.settings-box { gap: 14px; max-height: 86vh; overflow-y: auto; }
 .settings-box h3 { font-size: 14px; }
 .field { display: grid; gap: 7px; font-size: 12px; color: var(--muted); }
 .field input {
@@ -778,7 +809,10 @@ kbd {
   border-radius: 10px;
 }
 .field input:focus { outline: none; border-color: var(--accent); }
+.field input[type="checkbox"] { width: auto; justify-self: start; }
 .hint { margin: 0; font-size: 11px; color: var(--muted); }
+.hint.ok { color: var(--ok); }
+.hint.ko { color: var(--danger); }
 .swatches { display: flex; gap: 8px; }
 .swatch { width: 28px; height: 28px; border-radius: 9px; border: 2px solid transparent; cursor: pointer; }
 .swatch.active { border-color: var(--text); }
@@ -1024,11 +1058,11 @@ body.kiosk .view[hidden] { display: none; }
     flex-wrap: nowrap;
     gap: 6px;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
   }
   .nav::-webkit-scrollbar { display: none; }
-  .nav-item { width: auto; flex: none; min-height: 42px; white-space: nowrap; }
-  .nav-item .count { margin-left: 6px; }
+  .nav-item { width: auto; flex: none; min-height: 42px; white-space: nowrap; grid-template-columns: 16px auto 10px auto; gap: 8px; }
   .nav-sep { display: none; }
   .side-foot { display: none; }
 

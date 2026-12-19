@@ -4,11 +4,13 @@ mod configedit;
 mod dashy;
 mod error;
 mod icon;
+mod metrics;
 mod notify;
 mod proxmox;
 mod services;
 mod state;
 mod util;
+mod version;
 mod web;
 
 use std::net::SocketAddr;

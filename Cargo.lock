@@ -770,11 +770,12 @@ dependencies = [
 
 [[package]]
 name = "proxydash"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

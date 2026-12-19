@@ -59,6 +59,7 @@
       <div class="side-row"><span>Services</span><b id="side-services">—</b></div>
       <div class="side-row"><span>Disponibles</span><b id="side-up">—</b></div>
       <div class="side-row"><span>Proxmox</span><b id="side-pve">—</b></div>
+      <div class="side-row"><span>RAM</span><b id="side-ram">—</b></div>
       <p class="side-version" id="side-version"></p>
     </div>
   </aside>
@@ -125,7 +126,18 @@
         <h2>Proxmox VE</h2>
         <span class="view-sub" id="pve-sub"></span>
       </div>
-      <p class="empty" id="pve-empty" hidden>Aucun cluster Proxmox n'est configure. Renseignez la section [proxmox] du fichier de configuration pour le superviser depuis le meme tableau de bord.</p>
+      <section class="card" id="pve-setup" hidden>
+        <header class="card-head">
+          <h2>Configurer Proxmox</h2>
+          <span class="card-sub" id="pve-setup-sub">Cluster non configure</span>
+        </header>
+        <p class="hint" id="pve-setup-intro"></p>
+        <div class="cmd-list" id="pve-setup-cmds"></div>
+        <p class="hint">Le jeton obtenu est a coller dans la modale Parametres, section Proxmox.</p>
+        <div class="form-actions">
+          <button class="btn primary" id="pve-configure" type="button">Configurer Proxmox</button>
+        </div>
+      </section>
       <div class="grid">
         <section class="card span-4" data-section="cluster" draggable="true">
           <header class="card-head">
@@ -254,6 +266,22 @@
         <button type="button" data-value="on">Activees</button>
       </div>
     </label>
+    <h4 class="drawer-sub" id="pve-settings">Proxmox</h4>
+    <div class="form-grid">
+      <label class="field"><span>Endpoint du cluster</span><input id="pve-endpoint" type="text" placeholder="https://pve.lan:8006" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Identifiant du jeton</span><input id="pve-token-id" type="text" placeholder="proxydash@pve!proxydash" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Secret du jeton</span><input id="pve-secret" type="password" placeholder="secret du jeton" autocomplete="off"></label>
+      <label class="field"><span>Utilisateur</span><input id="pve-username" type="text" placeholder="root@pam" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Mot de passe</span><input id="pve-password" type="password" placeholder="mot de passe" autocomplete="off"></label>
+      <label class="field check-field"><span>Verifier le certificat TLS</span>
+        <input id="pve-verify-tls" type="checkbox">
+      </label>
+    </div>
+    <div class="form-actions">
+      <button class="btn" id="pve-test" type="button">Tester la connexion</button>
+      <button class="btn primary" id="pve-save" type="button">Enregistrer</button>
+    </div>
+    <p class="hint" id="pve-status">Aucun cluster Proxmox configure.</p>
     <label class="field">
       <span>Jeton API (actions Proxmox)</span>
       <input type="password" id="set-token" placeholder="inutile si non configure" autocomplete="off">
