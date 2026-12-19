@@ -56,6 +56,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Le job a besoin des sources pour lire les notes de version.
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: binaries
@@ -79,6 +81,7 @@ jobs:
             binaries/proxydash-*
             binaries/SHA256SUMS
           body_path: notes/release.md
+          name: Proxydash ${{ github.event.inputs.version || github.ref_name }}
           tag_name: ${{ github.event.inputs.version || github.ref_name }}
           # La release pointe sur le commit pousse, pas sur la tete de main.
           target_commitish: ${{ github.sha }}
