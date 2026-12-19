@@ -28,6 +28,8 @@
     configWritable: false,
     configPath: '',
     configServices: [],
+    filters: { status: 'all', group: 'all', tag: 'all' },
+    report: null,
     view: 'apps',
     group: 'all',
     query: '',
@@ -280,6 +282,7 @@
     items.push(
       navItem('incidents', '⚑', 'Incidents', (state.incidents || []).length, openIncidents ? 'ko' : 'ok'),
     );
+    items.push(navItem('report', '📈', 'Rapport de disponibilite', services.length));
     if (state.configWritable) {
       items.push(navItem('manage', '⚙', 'Gerer les applications', services.length));
     }
@@ -388,6 +391,29 @@
     `;
   }
 
+  function syncFilterOptions(data) {
+    const groups = (data.groups || []).map((group) => group.name);
+    const groupSelect = $('#filter-group');
+    if (groupSelect && groupSelect.options.length !== groups.length + 1) {
+      const current = state.filters.group;
+      groupSelect.innerHTML =
+        '<option value="all">Toutes les categories</option>' +
+        groups.map((name) => '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>').join('');
+      groupSelect.value = current;
+    }
+    const tags = Array.from(
+      new Set((data.services || []).flatMap((service) => service.tags || [])),
+    );
+    const tagSelect = $('#filter-tag');
+    if (tagSelect && tagSelect.options.length !== tags.length + 1) {
+      const current = state.filters.tag;
+      tagSelect.innerHTML =
+        '<option value="all">Tous les tags</option>' +
+        tags.map((tag) => '<option value="' + escapeHtml(tag) + '">' + escapeHtml(tag) + '</option>').join('');
+      tagSelect.value = current;
+    }
+  }
+
   function renderApps() {
     const data = state.data;
     if (!data) return;
@@ -397,6 +423,17 @@
     const list = services.filter((service) => {
       if (state.group === 'fav' && state.favorites.indexOf(service.name) === -1) return false;
       if (state.group === 'problems' && service.status !== 'down') return false;
+      if (state.filters.status === 'up' && service.status !== 'up') return false;
+      if (state.filters.status === 'down' && service.status !== 'down') return false;
+      if (state.filters.status === 'unstable') {
+        const uptime = service.uptime_pct;
+        if (uptime === null || uptime === undefined || uptime >= 99.5) return false;
+      }
+      if (state.filters.group !== 'all' && service.group !== state.filters.group) return false;
+      if (state.filters.tag !== 'all') {
+        const tags = service.tags || [];
+        if (tags.indexOf(state.filters.tag) === -1) return false;
+      }
       if (state.group.indexOf('group:') === 0 && service.group !== state.group.slice(6)) return false;
       if (!query) return true;
       const haystack = [service.name, service.description, service.group, (service.tags || []).join(' ')]
@@ -714,6 +751,7 @@
 
     renderNav();
     renderApps();
+    syncFilterOptions(data);
     if (state.view === 'proxmox') {
       renderProxmox(data);
     }
@@ -729,8 +767,10 @@
     $('#view-proxmox').hidden = view !== 'proxmox';
     $('#view-incidents').hidden = view !== 'incidents';
     $('#view-manage').hidden = view !== 'manage';
+    $('#view-report').hidden = view !== 'report';
     if (view === 'incidents') loadIncidents();
     if (view === 'manage') loadManage();
+    if (view === 'report') loadReport();
     render();
   }
 
@@ -738,8 +778,10 @@
 
   function setLive(kind, label) {
     const live = $('#live');
+    if (!live) return;
     live.className = 'live ' + kind;
-    $('#live-label').textContent = label;
+    const text = $('#live-label');
+    if (text) text.textContent = label;
   }
 
   async function refresh() {
@@ -1296,6 +1338,8 @@
           switchView('incidents');
         } else if (id === 'manage') {
           switchView('manage');
+        } else if (id === 'report') {
+          switchView('report');
         } else {
           switchView('apps', id);
         }
@@ -1369,6 +1413,21 @@
 
     $('#apps-search').addEventListener('input', (event) => {
       state.query = event.target.value;
+      renderApps();
+    });
+
+    ['#filter-status', '#filter-group', '#filter-tag'].forEach((selector) => {
+      $(selector).addEventListener('change', (event) => {
+        const key = selector.replace('#filter-', '');
+        state.filters[key] = event.target.value;
+        renderApps();
+      });
+    });
+    $('#filter-reset').addEventListener('click', () => {
+      state.filters = { status: 'all', group: 'all', tag: 'all' };
+      $('#filter-status').value = 'all';
+      $('#filter-group').value = 'all';
+      $('#filter-tag').value = 'all';
       renderApps();
     });
 
@@ -1498,6 +1557,9 @@
     setupDragAndDrop();
     setupTileDragAndDrop();
     /* gestion des applications */
+    $('#report-month').addEventListener('change', loadReport);
+    $('#report-csv').addEventListener('click', exportReportCsv);
+
     $('#manage-add').addEventListener('click', () => openServiceForm(null));
     $('#manage-list').addEventListener('click', (event) => {
       const edit = event.target.closest('[data-edit]');
@@ -1650,6 +1712,7 @@
     $('#f-target').value = editing && editing.target ? editing.target : '';
     $('#f-interval').value = editing && editing.interval_seconds ? editing.interval_seconds : 60;
     $('#f-version-url').value = editing && editing.version_url ? editing.version_url : '';
+    $('#f-notify').value = editing && editing.notify === false ? 'false' : 'true';
     state.editing = editing ? editing.name : null;
     $('#service-form').hidden = false;
     $('#f-name').focus();
@@ -1666,6 +1729,7 @@
       target: $('#f-target').value.trim() || null,
       interval_seconds: Number($('#f-interval').value) || 60,
       version_url: $('#f-version-url').value.trim() || null,
+      notify: $('#f-notify').value !== 'false',
       version_path: null,
       version_header: null,
       update_path: null,
@@ -1759,6 +1823,84 @@
     );
   }
 
+
+  /* ---------------- rapport ---------------- */
+
+  function currentMonth() {
+    const now = new Date();
+    return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  }
+
+  async function loadReport() {
+    const month = $('#report-month').value || currentMonth();
+    try {
+      const response = await fetch('/api/report?month=' + encodeURIComponent(month));
+      const report = await response.json();
+      state.report = report;
+      renderReport();
+    } catch (err) {
+      $('#report-list').innerHTML = '<p class="empty">Rapport indisponible.</p>';
+    }
+  }
+
+  function renderReport() {
+    const report = state.report;
+    if (!report) return;
+    const rows = report.rows || [];
+    const totalDown = rows.reduce((sum, row) => sum + (row.downtime || 0), 0);
+    const totalIncidents = rows.reduce((sum, row) => sum + (row.incidents || 0), 0);
+    $('#report-sub').textContent =
+      report.month + ' · ' + rows.length + ' services · ' + totalIncidents + ' incident(s) · ' + fmtDuration(totalDown) + ' indisponible';
+
+    const sorted = rows.slice().sort((a, b) => a.availability - b.availability);
+    $('#report-list').innerHTML =
+      '<div class="report-row header"><span>Service</span><span class="num">Disponibilite</span><span class="num">Incidents</span><span class="num">Indisponible</span><span class="num">Etat</span></div>' +
+      (sorted.length
+        ? sorted
+            .map((row) => {
+              const pct = row.availability;
+              const cls = pct >= 99.9 ? '' : pct >= 99 ? 'warn' : 'danger';
+              return (
+                '<div class="report-row">' +
+                '<span>' + escapeHtml(row.service) + ' <small>' + escapeHtml(row.group || '') + '</small></span>' +
+                '<span class="num bar-cell"><span class="bar ' + cls + '"><i style="width:' + Math.max(2, Math.min(100, pct)) + '%"></i></span><b>' + pct.toFixed(2) + ' %</b></span>' +
+                '<span class="num">' + (row.incidents || 0) + '</span>' +
+                '<span class="num">' + fmtDuration(row.downtime || 0) + '</span>' +
+                '<span class="num">' + escapeHtml(row.current || '') + '</span>' +
+                '</div>'
+              );
+            })
+            .join('')
+        : '<p class="empty">Aucune donnee pour ce mois.</p>');
+  }
+
+  function exportReportCsv() {
+    const report = state.report;
+    if (!report || !report.rows) return;
+    const header = ['service', 'categorie', 'disponibilite_pct', 'incidents', 'indisponible_secondes', 'etat'];
+    const lines = [header.join(',')];
+    report.rows.forEach((row) => {
+      const cells = [
+        row.service,
+        row.group || '',
+        row.availability.toFixed(3),
+        row.incidents || 0,
+        row.downtime || 0,
+        row.current || '',
+      ];
+      lines.push(cells.map((cell) => '"' + String(cell).replace(/"/g, '""') + '"').join(','));
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'proxydash-disponibilite-' + report.month + '.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
+    toast('ok', 'Export CSV', report.rows.length + ' services exportes');
+  }
+
   /* ---------------- boot ---------------- */
 
   function boot() {
@@ -1767,6 +1909,8 @@
       document.body.classList.add('kiosk');
       state.group = 'all';
     }
+    const monthInput = $('#report-month');
+    if (monthInput && !monthInput.value) monthInput.value = currentMonth();
     fetch('/api/config')
       .then((answer) => answer.json())
       .then((config) => {
