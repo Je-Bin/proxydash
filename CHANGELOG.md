@@ -22,6 +22,26 @@ Toutes les changements importants de Proxydash sont notes dans ce fichier.
 - Memoire du tableau de bord affichee dans le pied du volet gauche.
 - Export CSV et grille de disponibilite calcules par le serveur.
 
+### Serveur MCP
+
+- Le tableau de bord expose un serveur MCP integre sur POST /mcp : une IA
+  peut inventorier les applications, en ajouter, les modifier, les
+  supprimer, les reordonner, consulter les incidents et la disponibilite, et
+  piloter le cluster Proxmox. 13 outils et une ressource par application.
+
+### Securite
+
+- Toutes les ecritures (configuration, actions Proxmox, serveur MCP) exigent
+  le jeton d'API lorsqu'un jeton est configure.
+- La liste des applications renvoyee par l'API n'expose plus les secrets :
+  mot de passe d'authentification, jeton Home Assistant et cle d'API.
+- Un jeton fourni par l'environnement n'est plus perdu au rechargement de la
+  configuration.
+- Les certificats TLS sont verifies par defaut. Une application a certificat
+  auto-signe se declare avec verify_tls = false.
+- Les ecritures du fichier de configuration sont serialisees et atomiques :
+  deux modifications simultanees ne s'ecrasent plus.
+
 ### Corrections
 
 - Les versions precedant un prefixe "v", comme "v0.29.8", sont detectees.
@@ -30,6 +50,29 @@ Toutes les changements importants de Proxydash sont notes dans ce fichier.
 - Les applications de la famille Arr acceptent une cle d'API dans l'en-tete
   de la requete de version.
 - La memoire utilisee n'est plus dupliquee a chaque appel de l'API.
+- Une sonde sans cible ne reste plus en echec permanent, et les reponses 2xx
+  ne sont plus comptees comme des pannes.
+- Une sonde desactivee n'est plus comptee comme une panne.
+- Un passage en panne d'une application non surveillee est desormais detecte.
+- Les cles d'API ne sont plus recopiees dans les messages d'erreur.
+- Le rapport mensuel ne compte plus les incidents des autres mois, et une
+  application sans mesure n'affiche plus 100 % mais un tiret.
+- La lecture d'une icone est plafonnee : une page enorme ne peut plus faire
+  exploser la memoire.
+- Les sondes ne suivent plus les redirections vers une adresse arbitraire.
+- Le ping interprete correctement la virgule decimale, les unites et les
+  reponses inferieures a la milliseconde, et ne bloque plus la boucle.
+- La detection de version ne plante plus sur un texte contenant des accents.
+- La fenetre de silence des notifications traverse correctement la nuit.
+- Le webhook ntfy conserve son sujet quand l'URL ne se termine pas par "/".
+- Le tiroir de detail et les modales gerent le focus, la touche Echap et le
+  blocage du defilement de l'arriere-plan.
+- Les raccourcis clavier ne se declenchent plus pendant une saisie.
+- Un clic dans une tuile n'ouvre plus deux fois l'application.
+- Les donnees injectees dans la page ne peuvent plus executer de script.
+- Les URL "javascript:" sont refusees, et la couleur d'une categorie est
+  validee avant d'etre injectee.
+- Le tableau de bord n'est plus reconstruit entierement a chaque sondage.
 
 ## 0.7.0 - 18 decembre 2026
 
@@ -38,7 +81,7 @@ Toutes les changements importants de Proxydash sont notes dans ce fichier.
 - Importateur Dashy : le tableau de bord remplace Dashy avec la meme
   configuration.
 - Notifications par application, resume matinal et rapport mensuel.
-- Mode kiosque pour television, page de statut privee etthemique jour/nuit.
+- Mode kiosque pour television, page de statut privee et themique jour/nuit.
 - Redemarrage d'une machine depuis la tuile de son application.
 
 ## 0.6.0 - decembre 2026

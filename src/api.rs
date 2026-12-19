@@ -41,7 +41,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events", get(events_stream))
         .route("/api/nodes/{node}/journal", get(journal_endpoint))
         .route("/api/guests/{kind}/{vmid}/config", get(guest_config))
-        .route("/api/guests/{kind}/{vmid}/{action}", post(guest_action));
+        .route("/api/guests/{kind}/{vmid}/{action}", post(guest_action))
+        .route("/mcp", post(crate::mcp::handle));
 
     let protected = Router::new()
         .merge(web::routes().layer(tower_http::compression::CompressionLayer::new()))
@@ -430,25 +431,38 @@ async fn config_endpoint(State(state): State<AppState>) -> Result<Json<Value>, A
 }
 
 /// Reload the configuration file after an edit.
+///
+/// The Proxmox backend is rebuilt as well: adding a [proxmox] section to
+/// the file is enough, no restart needed.
 async fn reload_config(state: &AppState) -> Result<(), AppError> {
-    let path = { state.config.read().await.source_path.clone() };
-    let Some(path) = path else {
-        return Err(AppError::BadRequest("configuration sans fichier".to_string()));
-    };
-    let config = crate::config::Config::from_file(&path).map_err(|e| AppError::Internal(e.to_string()))?;
-    state.apply_config(std::sync::Arc::new(config)).await;
-    Ok(())
+    state.reload_from_disk().await
 }
 
+/// Liste les applications configurees.
+///
+/// Les secrets ne sont jamais renvoyes : le mot de passe de l'authentification
+/// basic, le jeton Home Assistant et la cle d'API de version sont retires.
 async fn config_services(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let services = { state.service_configs.read().await.clone() };
-    Ok(Json(json!(services)))
+    let mut list = Vec::with_capacity(services.len());
+    for service in services {
+        let mut redacted = serde_json::to_value(&service).unwrap_or(Value::Null);
+        if let Some(object) = redacted.as_object_mut() {
+            object.remove("auth");
+            object.remove("ha_token");
+            object.remove("version_header");
+        }
+        list.push(redacted);
+    }
+    Ok(Json(json!(list)))
 }
 
 async fn create_service(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(service): Json<crate::config::ServiceConfig>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     if service.name.trim().is_empty() {
         return Err(AppError::BadRequest("nom manquant".to_string()));
     }
@@ -461,9 +475,11 @@ async fn create_service(
 
 async fn update_service(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(name): Path<String>,
     Json(service): Json<crate::config::ServiceConfig>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let path = { state.config.read().await.source_path.clone() }
         .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
     let mut updated = service;
@@ -475,8 +491,10 @@ async fn update_service(
 
 async fn delete_service(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let path = { state.config.read().await.source_path.clone() }
         .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
     let removed = crate::configedit::remove(&path, &name)
@@ -489,8 +507,10 @@ async fn delete_service(
 
 async fn reorder_services(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let names: Vec<String> = payload
         .get("names")
         .and_then(|value| value.as_array())
@@ -644,7 +664,14 @@ async fn proxmox_status(State(state): State<AppState>) -> Json<Value> {
 }
 
 /// Verifie des identifiants sans rien enregistrer.
-async fn proxmox_test(Json(payload): Json<ProxmoxRequest>) -> Json<Value> {
+async fn proxmox_test(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ProxmoxRequest>,
+) -> Json<Value> {
+    if let Err(failure) = authorize(&state, &headers).await {
+        return Json(json!({ "ok": false, "error": failure.to_string() }));
+    }
     let credentials = payload.credentials();
     if !credentials.is_complete() {
         return Json(json!({
@@ -682,8 +709,12 @@ async fn proxmox_test(Json(payload): Json<ProxmoxRequest>) -> Json<Value> {
 /// Enregistre la connexion Proxmox et l'applique immediatement.
 async fn proxmox_connect(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<ProxmoxRequest>,
 ) -> Json<Value> {
+    if let Err(failure) = authorize(&state, &headers).await {
+        return Json(json!({ "ok": false, "error": failure.to_string() }));
+    }
     let credentials = payload.credentials();
     if !credentials.is_complete() {
         return Json(json!({
@@ -702,6 +733,9 @@ async fn proxmox_connect(
     }
 
     // Ecriture dans le fichier de configuration, pour survivre au redemarrage.
+    // L'echec d'ecriture n'empeche pas la connexion : elle reste active
+    // jusqu'au redemarrage, et l'interface le signale.
+    let mut persisted = true;
     let path = { state.config.read().await.source_path.clone() };
     if let Some(path) = path {
         let mut proxmox = { state.config.read().await.proxmox.clone() };
@@ -713,19 +747,25 @@ async fn proxmox_connect(
         proxmox.verify_tls = credentials.verify_tls;
         proxmox.demo = false;
         if let Err(failure) = crate::configedit::set_proxmox(&path, &proxmox) {
-            return Json(json!({
-                "ok": false,
-                "error": format!("Connexion valide, mais ecriture impossible: {failure}"),
-            }));
+            tracing::warn!("connexion Proxmox appliquee mais non enregistree: {failure}");
+            persisted = false;
         }
+    } else {
+        persisted = false;
     }
 
-    // Application immediate, sans redemarrage.
+    // Application immediate, sans redemarrage. Le rechargement vient
+    // d'abord : il reconstruit le backend depuis le fichier, qu'on remplace
+    // ensuite par le client deja verifie.
+    let _ = reload_config(&state).await;
     state.set_backend(crate::proxmox::Backend::Live(client));
     state.set_proxmox_error(None);
-    let _ = reload_config(&state).await;
 
-    Json(json!({ "ok": true, "error": Value::Null }))
+    Json(json!({
+        "ok": true,
+        "error": Value::Null,
+        "persisted": persisted,
+    }))
 }
 
 /// Grille de disponibilite d'un service, calculee par le serveur.
@@ -761,11 +801,17 @@ async fn report_csv(
 
     let mut csv = String::from("service;groupe;disponibilite;controles;incidents;indisponible;etat\n");
     for row in rows {
+        // Sans mesure, la disponibilite est inconnue : une cellule vide
+        // vaut mieux qu'un 0,00 % qui ferait croire a une panne totale.
+        let availability = match row.get("availability").and_then(|value| value.as_f64()) {
+            Some(value) => format!("{value:.2}"),
+            None => String::new(),
+        };
         csv.push_str(&format!(
-            "{};{};{:.2};{};{};{};{}\n",
+            "{};{};{};{};{};{};{}\n",
             csv_field(row.get("service").and_then(|v| v.as_str()).unwrap_or("")),
             csv_field(row.get("group").and_then(|v| v.as_str()).unwrap_or("")),
-            row.get("availability").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            availability,
             row.get("checks").and_then(|v| v.as_u64()).unwrap_or(0),
             row.get("incidents").and_then(|v| v.as_u64()).unwrap_or(0),
             row.get("downtime").and_then(|v| v.as_i64()).unwrap_or(0),
@@ -819,8 +865,10 @@ async fn health() -> impl IntoResponse {
 
 async fn guest_config(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((kind, vmid)): Path<(String, u64)>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let kind = kind.to_lowercase();
     if kind != "qemu" && kind != "lxc" {
         return Err(AppError::BadRequest("unknown guest type".to_string()));
@@ -888,7 +936,7 @@ async fn guest_action(
     })))
 }
 
-async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
+pub(crate) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     let expected = {
         let config = state.config.read().await;
         match &config.server.api_token {

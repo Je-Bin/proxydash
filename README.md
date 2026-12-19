@@ -359,6 +359,83 @@ simulee : utile pour voir l'interface avant de Brancher votre labo.
 ./proxydash --demo
 ~~~
 
+## Securite
+
+Proxydash tourne sur votre reseau local et peut porter des secrets : mots de
+passe d'application, cles d'API, jetons Home Assistant.
+
+- `server.api_token` : un jeton protege **toutes les ecritures** (ajout,
+  modification et suppression d'applications, actions sur les machines,
+  serveur MCP, connexion au cluster). Envoyez-le dans l'en-tete
+  `X-Api-Token`. Le jeton peut venir d'une variable d'environnement
+  `PROXYDASH_API_TOKEN`, qui survit aux rechargements de la configuration.
+- `server.basic_auth` : une authentification HTTP basic pour toute
+  l'interface. C'est la protection recommandee sur un reseau partage.
+- La liste des applications renvoyee par l'API **expurge** les secrets : le
+  mot de passe d'authentification, le jeton Home Assistant et la cle d'API
+  de version ne quittent jamais le serveur.
+- Les certificats TLS sont **verifies** par defaut. Une application servie
+  avec un certificat auto-signe se declare explicitement :
+  `verify_tls = false` dans son bloc.
+- Le tableau de bord n'ecrit jamais dans le fichier de configuration sans
+  le verrou : deux modifications simultanees ne s'ecrasent pas.
+
+Sans `api_token` ni `basic_auth`, toute personne du reseau local peut
+lire le tableau de bord et modifier la configuration. Activez au moins
+l'un des deux.
+
+## Serveur MCP : piloter le tableau de bord avec une IA
+
+Proxydash expose un **serveur MCP** integre. Une IA (Claude, Codex, un agent
+qui vous ressemble) peut se connecter et administrer le tableau de bord :
+inventaire des applications, ajout ou modification d'une tuile, incidents,
+disponibilite, et meme les machines du cluster Proxmox.
+
+Le serveur parle JSON-RPC 2.0 sur une seule route, `POST /mcp`.
+
+~~~json
+{
+  "mcpServers": {
+    "proxydash": {
+      "type": "http",
+      "url": "http://dashboard.lan:8080/mcp",
+      "headers": { "X-Api-Token": "votre-jeton" }
+    }
+  }
+}
+~~~
+
+### Les outils disponibles
+
+| Outil | Effet |
+|---|---|
+| `list_services` | inventaire des applications, avec etat, version et disponibilite |
+| `get_service` | detail d'une application : panne, latence, widgets, incidents |
+| `add_service` | ajoute une application (ecrit dans le fichier de configuration) |
+| `update_service` | modifie une application, champ par champ |
+| `remove_service` | supprime une application |
+| `reorder_services` | fixe l'ordre d'affichage |
+| `list_incidents` | incidents de disponibilite, du plus recent au plus ancien |
+| `availability_report` | rapport de disponibilite d'un mois |
+| `dashboard_summary` | resume global : nombre d'applications, pannes, RAM, Proxmox |
+| `list_categories` | categories, icones et couleurs |
+| `proxmox_status` | etat de la connexion au cluster |
+| `proxmox_guests` | machines virtuelles et conteneurs |
+| `proxmox_action` | demarre, arrete ou redemarre une machine |
+
+Les applications sont aussi exposees comme ressources MCP, une par
+application, d'URI `proxydash://service/Nom`.
+
+### Securite
+
+Si `server.api_token` est configure, le serveur MCP exige le jeton dans
+l'en-tete `X-Api-Token`, comme les autres ecritures de l'API. Sans jeton,
+le tableau de bord est ouvert a tout le reseau local : a n'utiliser que sur
+un reseau de confiance.
+
+`proxmox_action` est une action destructive : elle arrete ou redemarre une
+machine. Ne l'utilisez que sur demande explicite.
+
 ## API HTTP
 
 | Route | Description |
@@ -370,6 +447,7 @@ simulee : utile pour voir l'interface avant de Brancher votre labo.
 | `GET /api/guests` | VM et conteneurs |
 | `GET /api/events` | flux SSE (services, taches, etats) |
 | `POST /api/guests/{kind}/{vmid}/{action}` | demarrer / stopper / redemarrer |
+| `POST /mcp` | serveur MCP : pilotage par une IA |
 
 ## Publication automatique des binaires
 
