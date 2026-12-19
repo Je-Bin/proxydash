@@ -60,6 +60,9 @@ pub struct ServiceState {
     pub last_check: Option<i64>,
     pub history: Vec<f64>,
     /// Availability buckets, five minutes each, seven days of history.
+    /// They stay on the server: the heatmap is computed there and the
+    /// browser only receives the finished grid.
+    #[serde(skip)]
     pub buckets: VecDeque<CheckBucket>,
     pub ok_count: u64,
     pub total_count: u64,
