@@ -17,6 +17,15 @@ pub fn now_ts() -> i64 {
 }
 
 /// A live value displayed on a tile.
+/// A virtual machine or container backing an application.
+#[derive(Debug, Clone, Serialize)]
+pub struct GuestRef {
+    pub vmid: u64,
+    pub kind: String,
+    pub node: String,
+    pub name: String,
+}
+
 /// Five minute bucket used to draw the availability heatmap.
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckBucket {
@@ -59,6 +68,8 @@ pub struct ServiceState {
     pub version: Option<String>,
     /// True when the application reports that an update is available.
     pub update_available: Option<bool>,
+    /// Proxmox guest hosting this application, when one is configured.
+    pub guest: Option<GuestRef>,
     /// Number of Home Assistant objects in trouble.
     pub ha_problems: Option<usize>,
     /// Total number of Home Assistant objects.
@@ -102,6 +113,7 @@ impl ServiceState {
             widgets,
             version: None,
             update_available: None,
+            guest: None,
             ha_problems: None,
             ha_entities: None,
             next_due: Instant::now(),
@@ -593,6 +605,40 @@ pub fn spawn_monitor(state: AppState) {
                 }
             });
             let results = futures_util::future::join_all(handles).await;
+
+            // Resolve the Proxmox guests so the tiles can offer a reboot.
+            if state.backend.is_available() {
+                let wanted: Vec<(String, Option<String>)> = state
+                    .service_configs
+                    .read()
+                    .await
+                    .iter()
+                    .map(|cfg| (cfg.name.clone(), cfg.proxmox_guest.clone()))
+                    .collect();
+                if let Ok(guests) = state.backend.guests().await {
+                    let mut guard = state.services.write().await;
+                    for service in guard.iter_mut() {
+                        let target = wanted
+                            .iter()
+                            .find(|(name, _)| *name == service.name)
+                            .and_then(|(_, guest)| guest.clone());
+                        service.guest = target.and_then(|wanted| {
+                            guests
+                                .iter()
+                                .find(|guest| {
+                                    guest.name.eq_ignore_ascii_case(&wanted)
+                                        || guest.node.eq_ignore_ascii_case(&wanted)
+                                })
+                                .map(|guest| GuestRef {
+                                    vmid: guest.vmid,
+                                    kind: guest.kind.clone(),
+                                    node: guest.node.clone(),
+                                    name: guest.name.clone(),
+                                })
+                        });
+                    }
+                }
+            }
 
             let mut events: Vec<(String, String, Option<u64>)> = Vec::new();
             let mut transitions: Vec<(String, String, String)> = Vec::new();
