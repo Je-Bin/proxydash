@@ -23,9 +23,11 @@ Proxmox, il se lance, ca suffit.
   d'icones par tuile. Proxydash lit la page de chaque application, recupere son
   `apple-touch-icon` (donc la vraie icône, en haute résolution), la sert lui-meme
   (cache de 12 h) et ne tombe sur l'emoji ou le monogramme qu'en dernier recours.
-- **Versions et mises a jour.** Une tuile peut afficher la version de l'application et
-  signaler qu'une mise a jour est disponible : badge `v3.5.2`, pastille orange `↑ MAJ`
-  quand l'application le dit (`updateAvailable`).
+- **Versions detectees toutes seules.** La version de chaque application est cherchee
+  sans configuration : sondes propres a chaque famille d'applications, puis analyse
+  de la page HTML quand l'API est protegee par une cle. La tuile affiche le badge
+  `v3.5.2`, et la pastille orange `↑ MAJ` signale qu'une version plus recente
+  est publiee. Le detail de l'application indique la source de la version.
 - **Des widgets qui marchent.** Dashy bloque sur CORS quand une application expose une API.
   Proxydash appelle les API depuis le serveur : Nextcloud, Sonarr, Pi-hole, Uptime Kuma,
   Home Assistant... affichent leurs chiffres sans configuration CORS.
@@ -163,6 +165,23 @@ Les categories sont libres : ce qui apparait dans `group` apparait dans la barre
 Sans section `[proxmox]`, Proxydash ne sert que vos applications : aucune API token, aucun acces au
 cluster, rien a configurer sur Proxmox. Renseignez-la si vous voulez en plus superviser le cluster
 qui heberge le dashboard et demarrer ou arreter vos VM depuis l'interface.
+
+La connexion se fait depuis l'interface, dans **Parametres > Proxmox** : le bouton
+"Tester la connexion" verifie les identifiants, puis "Enregistrer" les ecrit dans le fichier
+TOML et s'applique immediatement, sans redemarrage. Deux modes sont acceptes :
+
+- le **jeton d'API**, cree sur le noeud avec les trois commandes ci-dessous ;
+- l'**identifiant et le mot de passe** d'un compte Proxmox, qui ouvre un ticket de
+  session a la place du jeton.
+
+~~~bash
+pveum user add proxydash@pve
+pveum aclmod / -user proxydash@pve -role PVEAuditor
+pveum user token add proxydash@pve dashboard --privsep 0
+~~~
+
+Le role `PVEAuditor` donne la lecture du cluster. Pour demarrer ou arreter une VM,
+il faut un role plus large, par exemple `PVEVMAdmin`.
 
 ### Migration depuis Dashy
 
@@ -340,6 +359,83 @@ simulee : utile pour voir l'interface avant de Brancher votre labo.
 ./proxydash --demo
 ~~~
 
+## Securite
+
+Proxydash tourne sur votre reseau local et peut porter des secrets : mots de
+passe d'application, cles d'API, jetons Home Assistant.
+
+- `server.api_token` : un jeton protege **toutes les ecritures** (ajout,
+  modification et suppression d'applications, actions sur les machines,
+  serveur MCP, connexion au cluster). Envoyez-le dans l'en-tete
+  `X-Api-Token`. Le jeton peut venir d'une variable d'environnement
+  `PROXYDASH_API_TOKEN`, qui survit aux rechargements de la configuration.
+- `server.basic_auth` : une authentification HTTP basic pour toute
+  l'interface. C'est la protection recommandee sur un reseau partage.
+- La liste des applications renvoyee par l'API **expurge** les secrets : le
+  mot de passe d'authentification, le jeton Home Assistant et la cle d'API
+  de version ne quittent jamais le serveur.
+- Les certificats TLS sont **verifies** par defaut. Une application servie
+  avec un certificat auto-signe se declare explicitement :
+  `verify_tls = false` dans son bloc.
+- Le tableau de bord n'ecrit jamais dans le fichier de configuration sans
+  le verrou : deux modifications simultanees ne s'ecrasent pas.
+
+Sans `api_token` ni `basic_auth`, toute personne du reseau local peut
+lire le tableau de bord et modifier la configuration. Activez au moins
+l'un des deux.
+
+## Serveur MCP : piloter le tableau de bord avec une IA
+
+Proxydash expose un **serveur MCP** integre. Une IA (Claude, Codex, un agent
+qui vous ressemble) peut se connecter et administrer le tableau de bord :
+inventaire des applications, ajout ou modification d'une tuile, incidents,
+disponibilite, et meme les machines du cluster Proxmox.
+
+Le serveur parle JSON-RPC 2.0 sur une seule route, `POST /mcp`.
+
+~~~json
+{
+  "mcpServers": {
+    "proxydash": {
+      "type": "http",
+      "url": "http://dashboard.lan:8080/mcp",
+      "headers": { "X-Api-Token": "votre-jeton" }
+    }
+  }
+}
+~~~
+
+### Les outils disponibles
+
+| Outil | Effet |
+|---|---|
+| `list_services` | inventaire des applications, avec etat, version et disponibilite |
+| `get_service` | detail d'une application : panne, latence, widgets, incidents |
+| `add_service` | ajoute une application (ecrit dans le fichier de configuration) |
+| `update_service` | modifie une application, champ par champ |
+| `remove_service` | supprime une application |
+| `reorder_services` | fixe l'ordre d'affichage |
+| `list_incidents` | incidents de disponibilite, du plus recent au plus ancien |
+| `availability_report` | rapport de disponibilite d'un mois |
+| `dashboard_summary` | resume global : nombre d'applications, pannes, RAM, Proxmox |
+| `list_categories` | categories, icones et couleurs |
+| `proxmox_status` | etat de la connexion au cluster |
+| `proxmox_guests` | machines virtuelles et conteneurs |
+| `proxmox_action` | demarre, arrete ou redemarre une machine |
+
+Les applications sont aussi exposees comme ressources MCP, une par
+application, d'URI `proxydash://service/Nom`.
+
+### Securite
+
+Si `server.api_token` est configure, le serveur MCP exige le jeton dans
+l'en-tete `X-Api-Token`, comme les autres ecritures de l'API. Sans jeton,
+le tableau de bord est ouvert a tout le reseau local : a n'utiliser que sur
+un reseau de confiance.
+
+`proxmox_action` est une action destructive : elle arrete ou redemarre une
+machine. Ne l'utilisez que sur demande explicite.
+
 ## API HTTP
 
 | Route | Description |
@@ -351,16 +447,30 @@ simulee : utile pour voir l'interface avant de Brancher votre labo.
 | `GET /api/guests` | VM et conteneurs |
 | `GET /api/events` | flux SSE (services, taches, etats) |
 | `POST /api/guests/{kind}/{vmid}/{action}` | demarrer / stopper / redemarrer |
+| `POST /mcp` | serveur MCP : pilotage par une IA |
 
 ## Publication automatique des binaires
 
 Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les binaires
 Linux (amd64, arm64, musl) et publie une release a chaque tag `v*`.
 
+Le workflow doit se trouver dans `.github/workflows/` pour que GitHub l'execute. Si votre
+compte ou votre application GitHub ne dispose pas de la permission d'ecrire dans ce
+dossier, ajoutez le fichier a la main depuis l'interface de GitHub, ou avec :
+
 ~~~bash
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
 git add .github/workflows/release.yml && git commit -m "ci: release workflow"
+git push origin main
 ~~~
+
+Ensuite, chaque tag publie une release avec les binaires :
+
+~~~bash
+git tag v0.8.0 && git push origin v0.8.0
+~~~
+
+Le journal des versions est dans `CHANGELOG.md`.
 
 ## Developpement
 

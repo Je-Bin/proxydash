@@ -1,13 +1,27 @@
 name: release
 
+# La release est publiee depuis un tag "v*" ou depuis une branche "v*".
+#
+# La branche est prevue pour les depots ou l'application GitHub n'a pas la
+# permission d'ecrire dans .github/workflows : le tag est alors cree par la
+# release elle-meme, a partir du commit de la branche.
 on:
   push:
     tags:
       - "v*"
+    branches:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version a publier, par exemple v0.8.0"
+        required: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     strategy:
       matrix:
         target:
@@ -18,11 +32,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${matrix.target}
       - uses: taiki-e/setup-cross-toolchain-action@v2
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --target ${matrix.target}
       - uses: softprops/action-gh-release@v2
         with:
-          files: target/${{ matrix.target }}/release/proxydash
+          files: target/${matrix.target}/release/proxydash
           generate_release_notes: true
+          tag_name: ${{ github.event.inputs.version || github.ref_name }}

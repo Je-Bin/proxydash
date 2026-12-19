@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::broadcast;
 
 use crate::error::AppError;
+use crate::proxmox::client::{ProxmoxClient, ProxmoxCredentials};
 use crate::proxmox::types::Task;
 use crate::state::AppState;
 use crate::web;
@@ -29,13 +30,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/config/services/order", post(reorder_services))
         .route("/api/config/services/{name}", put(update_service).delete(delete_service))
         .route("/api/nodes", get(nodes_endpoint))
+        .route("/api/proxmox/status", get(proxmox_status))
+        .route("/api/proxmox/test", post(proxmox_test))
+        .route("/api/proxmox/connect", post(proxmox_connect))
+        .route("/api/services/{name}/heatmap", get(service_heatmap))
+        .route("/api/report.csv", get(report_csv))
         .route("/api/icon", get(icon_endpoint))
         .route("/api/guests", get(guests_endpoint))
         .route("/api/health", get(health))
         .route("/api/events", get(events_stream))
         .route("/api/nodes/{node}/journal", get(journal_endpoint))
         .route("/api/guests/{kind}/{vmid}/config", get(guest_config))
-        .route("/api/guests/{kind}/{vmid}/{action}", post(guest_action));
+        .route("/api/guests/{kind}/{vmid}/{action}", post(guest_action))
+        .route("/mcp", post(crate::mcp::handle));
 
     let protected = Router::new()
         .merge(web::routes().layer(tower_http::compression::CompressionLayer::new()))
@@ -92,7 +99,7 @@ fn base64_encode(input: &[u8]) -> String {
 }
 
 async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let backend = state.backend.clone();
+    let backend = state.backend();
 
     let (cluster_res, nodes_res, guests_res, storage_res) = tokio::join!(
         backend.cluster_status(),
@@ -137,19 +144,29 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             .collect()
     };
 
-    let services = {
+    // Les tuiles sont.serialisees sous le verrou, sans copie complete :
+    // chaque tuile conserve sept jours de mesures, la copie coutait cher.
+    let (services, groups, services_total, services_up, services_down) = {
         let guard = state.services.read().await;
-        guard.clone()
+        let mut groups: BTreeMap<String, usize> = BTreeMap::new();
+        let mut up = 0usize;
+        let mut down = 0usize;
+        for service in guard.iter() {
+            *groups.entry(service.group.clone()).or_insert(0) += 1;
+            match service.status.as_str() {
+                "up" => up += 1,
+                "down" => down += 1,
+                _ => {}
+            }
+        }
+        let groups: Vec<Value> = groups
+            .into_iter()
+            .map(|(name, count)| json!({ "name": name, "count": count }))
+            .collect();
+        let total = guard.len();
+        let services = serde_json::to_value(&*guard).unwrap_or(Value::Null);
+        (services, groups, total, up, down)
     };
-
-    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
-    for service in &services {
-        *groups.entry(service.group.clone()).or_insert(0) += 1;
-    }
-    let groups: Vec<Value> = groups
-        .into_iter()
-        .map(|(name, count)| json!({ "name": name, "count": count }))
-        .collect();
 
     let storage_items: Vec<Value> = storage
         .iter()
@@ -225,14 +242,16 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
     let containers = guests.iter().filter(|g| g.kind == "lxc").count();
 
     let mut alerts: Vec<Value> = Vec::new();
-    for service in &services {
-        if service.status == "down" {
-            alerts.push(json!({
-                "level": "critical",
-                "kind": "service",
-                "target": service.name.clone(),
-                "message": service.message.clone().unwrap_or_default(),
-            }));
+    if let Some(list) = services.as_array() {
+        for service in list {
+            if service.get("status").and_then(|value| value.as_str()) == Some("down") {
+                alerts.push(json!({
+                    "level": "critical",
+                    "kind": "service",
+                    "target": service.get("name").cloned().unwrap_or(Value::Null),
+                    "message": service.get("message").cloned().unwrap_or(Value::Null),
+                }));
+            }
         }
     }
     for node in &nodes {
@@ -276,17 +295,32 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
 
     let categories = { state.config.read().await.categories.clone() };
 
+    // Etat de la connexion au cluster, pour l'interface.
+    let (proxmox_connected, proxmox_error) = if state.backend().is_demo() {
+        (true, None)
+    } else if state.backend().is_available() {
+        match state.backend().cluster_status().await {
+            Ok(_) => (true, None),
+            Err(failure) => (false, Some(failure.to_string())),
+        }
+    } else {
+        (false, None)
+    };
+
     let payload = json!({
         "server": {
             "version": env!("CARGO_PKG_VERSION"),
-            "demo": state.backend.is_demo(),
+            "demo": state.backend().is_demo(),
             "title": title,
             "refresh_seconds": refresh_seconds,
             "started_at": state.started_at.to_rfc3339(),
             "uptime_seconds": (Utc::now() - state.started_at).num_seconds(),
             "endpoint": endpoint,
             "protected": protected,
-            "proxmox": state.backend.is_available(),
+            "proxmox": state.backend().is_available(),
+            "proxmox_connected": proxmox_connected,
+            "proxmox_error": proxmox_error,
+            "rss_bytes": state.rss_bytes(),
         },
         "cluster": {
             "name": cluster.name.clone().unwrap_or_else(|| "standalone".to_string()),
@@ -303,9 +337,9 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             "stopped": stopped,
             "vms": vms,
             "containers": containers,
-            "services": services.len(),
-            "services_up": services.iter().filter(|s| s.status == "up").count(),
-            "services_down": services.iter().filter(|s| s.status == "down").count(),
+            "services": services_total,
+            "services_up": services_up,
+            "services_down": services_down,
             "cpu": if online > 0 { cpu_sum / online as f64 } else { 0.0 },
             "mem": if mem_total > 0 { mem_used as f64 / mem_total as f64 } else { 0.0 },
             "disk": if disk_total > 0 { disk_used as f64 / disk_total as f64 } else { 0.0 },
@@ -325,11 +359,9 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
 }
 
 async fn services_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let services = {
-        let guard = state.services.read().await;
-        guard.clone()
-    };
-    Ok(Json(json!(services)))
+    let guard = state.services.read().await;
+    let services = serde_json::to_value(&*guard).unwrap_or(Value::Null);
+    Ok(Json(services))
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -340,7 +372,7 @@ struct IconQuery {
 /// Serve the favicon of an application, fetched and cached by the server.
 async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQuery>) -> Response {
     let favicons = state.config.read().await.dashboard.favicons;
-    if !favicons || state.backend.is_demo() {
+    if !favicons || state.backend().is_demo() {
         return (StatusCode::NOT_FOUND, "icones desactivees").into_response();
     }
 
@@ -399,25 +431,38 @@ async fn config_endpoint(State(state): State<AppState>) -> Result<Json<Value>, A
 }
 
 /// Reload the configuration file after an edit.
+///
+/// The Proxmox backend is rebuilt as well: adding a [proxmox] section to
+/// the file is enough, no restart needed.
 async fn reload_config(state: &AppState) -> Result<(), AppError> {
-    let path = { state.config.read().await.source_path.clone() };
-    let Some(path) = path else {
-        return Err(AppError::BadRequest("configuration sans fichier".to_string()));
-    };
-    let config = crate::config::Config::from_file(&path).map_err(|e| AppError::Internal(e.to_string()))?;
-    state.apply_config(std::sync::Arc::new(config)).await;
-    Ok(())
+    state.reload_from_disk().await
 }
 
+/// Liste les applications configurees.
+///
+/// Les secrets ne sont jamais renvoyes : le mot de passe de l'authentification
+/// basic, le jeton Home Assistant et la cle d'API de version sont retires.
 async fn config_services(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let services = { state.service_configs.read().await.clone() };
-    Ok(Json(json!(services)))
+    let mut list = Vec::with_capacity(services.len());
+    for service in services {
+        let mut redacted = serde_json::to_value(&service).unwrap_or(Value::Null);
+        if let Some(object) = redacted.as_object_mut() {
+            object.remove("auth");
+            object.remove("ha_token");
+            object.remove("version_header");
+        }
+        list.push(redacted);
+    }
+    Ok(Json(json!(list)))
 }
 
 async fn create_service(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(service): Json<crate::config::ServiceConfig>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     if service.name.trim().is_empty() {
         return Err(AppError::BadRequest("nom manquant".to_string()));
     }
@@ -430,9 +475,11 @@ async fn create_service(
 
 async fn update_service(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(name): Path<String>,
     Json(service): Json<crate::config::ServiceConfig>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let path = { state.config.read().await.source_path.clone() }
         .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
     let mut updated = service;
@@ -444,8 +491,10 @@ async fn update_service(
 
 async fn delete_service(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let path = { state.config.read().await.source_path.clone() }
         .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
     let removed = crate::configedit::remove(&path, &name)
@@ -458,8 +507,10 @@ async fn delete_service(
 
 async fn reorder_services(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let names: Vec<String> = payload
         .get("names")
         .and_then(|value| value.as_array())
@@ -482,63 +533,22 @@ async fn report_endpoint(
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Value>, AppError> {
     let month = query.get("month").cloned().unwrap_or_default();
-    let (year, month_number) = match month.split_once('-') {
-        Some((year, month)) => (
-            year.parse::<i32>().unwrap_or(1970),
-            month.parse::<u32>().unwrap_or(1).clamp(1, 12),
-        ),
-        None => (1970, 1),
-    };
-    let start = chrono::NaiveDate::from_ymd_opt(year, month_number, 1)
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
-        .and_then(|date| date.and_local_timezone(chrono::Local).single())
-        .map(|date| date.timestamp())
-        .unwrap_or(0);
-    let end = chrono::NaiveDate::from_ymd_opt(
-        if month_number == 12 { year + 1 } else { year },
-        if month_number == 12 { 1 } else { month_number + 1 },
-        1,
-    )
-    .and_then(|date| date.and_hms_opt(0, 0, 0))
-    .and_then(|date| date.and_local_timezone(chrono::Local).single())
-    .map(|date| date.timestamp())
-    .unwrap_or(start);
-
-    let services = { state.services.read().await.clone() };
-    let incidents = { state.incidents.read().await.clone() };
-
-    let rows: Vec<Value> = services
-        .iter()
-        .map(|service| {
-            let mut ok = 0u32;
-            let mut total = 0u32;
-            for bucket in &service.buckets {
-                if bucket.ts >= start && bucket.ts < end {
-                    ok += bucket.ok;
-                    total += bucket.total;
-                }
-            }
-            let related: Vec<&crate::state::Incident> = incidents
-                .iter()
-                .filter(|incident| incident.service == service.name && incident.start >= start)
-                .collect();
-            let downtime: i64 = related.iter().filter_map(|i| i.duration).sum();
-            json!({
-                "service": service.name,
-                "group": service.group,
-                "availability": if total > 0 { ok as f64 / total as f64 * 100.0 } else { 100.0 },
-                "checks": total,
-                "incidents": related.len(),
-                "downtime": downtime,
-                "current": service.status,
-            })
-        })
-        .collect();
-
+    let rows = crate::services::monthly_report(&state, &month).await;
     Ok(Json(json!({
         "month": month,
-        "start": start,
-        "end": end,
+        "rows": rows,
+    })))
+}
+
+#[allow(dead_code)]
+async fn report_endpoint_legacy(
+    State(state): State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, AppError> {
+    let month = query.get("month").cloned().unwrap_or_default();
+    let rows = crate::services::monthly_report(&state, &month).await;
+    Ok(Json(json!({
+        "month": month,
         "rows": rows,
     })))
 }
@@ -551,13 +561,293 @@ async fn incidents_endpoint(State(state): State<AppState>) -> Result<Json<Value>
     Ok(Json(json!(incidents)))
 }
 
+
+/// Identifiants Proxmox envoyes par l'interface.
+#[derive(Debug, serde::Deserialize, Default)]
+struct ProxmoxRequest {
+    #[serde(default)]
+    endpoint: String,
+    #[serde(default)]
+    token_id: String,
+    #[serde(default)]
+    secret: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    verify_tls: bool,
+}
+
+impl ProxmoxRequest {
+    fn credentials(&self) -> ProxmoxCredentials {
+        ProxmoxCredentials {
+            endpoint: self.endpoint.trim().to_string(),
+            token_id: self.token_id.trim().to_string(),
+            secret: self.secret.trim().to_string(),
+            username: self.username.trim().to_string(),
+            password: self.password.clone(),
+            verify_tls: self.verify_tls,
+        }
+    }
+}
+
+/// Etat de la connexion au cluster Proxmox.
+async fn proxmox_status(State(state): State<AppState>) -> Json<Value> {
+    let config = { state.config.read().await.clone() };
+    let credentials = ProxmoxCredentials::from(&config.proxmox);
+    let backend = state.backend();
+
+    if backend.is_demo() {
+        return Json(json!({
+            "configured": true,
+            "connected": true,
+            "demo": true,
+            "endpoint": credentials.endpoint,
+            "error": Value::Null,
+            "cluster": { "name": "demo", "nodes": [] },
+        }));
+    }
+
+    if !credentials.is_complete() {
+        return Json(json!({
+            "configured": false,
+            "connected": false,
+            "demo": false,
+            "endpoint": credentials.endpoint,
+            "error": Value::Null,
+            "cluster": Value::Null,
+        }));
+    }
+
+    let mut connected = false;
+    let mut error = state.proxmox_error();
+    let mut cluster = Value::Null;
+
+    tracing::info!(
+        "cluster Proxmox {} (mode {})",
+        credentials.describe(),
+        if credentials.uses_ticket() { "ticket" } else { "jeton" }
+    );
+
+    if let Ok(client) = ProxmoxClient::with_credentials(&credentials) {
+        tracing::debug!("endpoint Proxmox: {}", client.credentials().endpoint);
+        match client.verify().await {
+            Ok(payload) => {
+                connected = true;
+                error = None;
+                let name = payload
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("Proxmox")
+                    .to_string();
+                let nodes = payload
+                    .get("nodes")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                cluster = json!({ "name": name, "nodes": nodes });
+            }
+            Err(failure) => {
+                error = Some(failure.to_string());
+            }
+        }
+    }
+
+    Json(json!({
+        "configured": true,
+        "connected": connected,
+        "demo": false,
+        "endpoint": credentials.endpoint,
+        "error": error,
+        "cluster": cluster,
+    }))
+}
+
+/// Verifie des identifiants sans rien enregistrer.
+async fn proxmox_test(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ProxmoxRequest>,
+) -> Json<Value> {
+    if let Err(failure) = authorize(&state, &headers).await {
+        return Json(json!({ "ok": false, "error": failure.to_string() }));
+    }
+    let credentials = payload.credentials();
+    if !credentials.is_complete() {
+        return Json(json!({
+            "ok": false,
+            "error": "Renseignez l'endpoint puis le jeton, ou l'identifiant et le mot de passe.",
+        }));
+    }
+
+    let client = match ProxmoxClient::with_credentials(&credentials) {
+        Ok(client) => client,
+        Err(failure) => return Json(json!({ "ok": false, "error": failure.to_string() })),
+    };
+
+    match client.verify().await {
+        Ok(payload) => {
+            let name = payload
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Proxmox")
+                .to_string();
+            let nodes = payload
+                .get("nodes")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            Json(json!({
+                "ok": true,
+                "error": Value::Null,
+                "cluster": { "name": name, "nodes": nodes },
+            }))
+        }
+        Err(failure) => Json(json!({ "ok": false, "error": failure.to_string() })),
+    }
+}
+
+/// Enregistre la connexion Proxmox et l'applique immediatement.
+async fn proxmox_connect(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ProxmoxRequest>,
+) -> Json<Value> {
+    if let Err(failure) = authorize(&state, &headers).await {
+        return Json(json!({ "ok": false, "error": failure.to_string() }));
+    }
+    let credentials = payload.credentials();
+    if !credentials.is_complete() {
+        return Json(json!({
+            "ok": false,
+            "error": "Renseignez l'endpoint puis le jeton, ou l'identifiant et le mot de passe.",
+        }));
+    }
+
+    let client = match ProxmoxClient::with_credentials(&credentials) {
+        Ok(client) => client,
+        Err(failure) => return Json(json!({ "ok": false, "error": failure.to_string() })),
+    };
+
+    if let Err(failure) = client.verify().await {
+        return Json(json!({ "ok": false, "error": failure.to_string() }));
+    }
+
+    // Ecriture dans le fichier de configuration, pour survivre au redemarrage.
+    // L'echec d'ecriture n'empeche pas la connexion : elle reste active
+    // jusqu'au redemarrage, et l'interface le signale.
+    let mut persisted = true;
+    let path = { state.config.read().await.source_path.clone() };
+    if let Some(path) = path {
+        let mut proxmox = { state.config.read().await.proxmox.clone() };
+        proxmox.endpoint = credentials.endpoint.clone();
+        proxmox.token_id = credentials.token_id.clone();
+        proxmox.secret = credentials.secret.clone();
+        proxmox.username = credentials.username.clone();
+        proxmox.password = credentials.password.clone();
+        proxmox.verify_tls = credentials.verify_tls;
+        proxmox.demo = false;
+        if let Err(failure) = crate::configedit::set_proxmox(&path, &proxmox) {
+            tracing::warn!("connexion Proxmox appliquee mais non enregistree: {failure}");
+            persisted = false;
+        }
+    } else {
+        persisted = false;
+    }
+
+    // Application immediate, sans redemarrage. Le rechargement vient
+    // d'abord : il reconstruit le backend depuis le fichier, qu'on remplace
+    // ensuite par le client deja verifie.
+    let _ = reload_config(&state).await;
+    state.set_backend(crate::proxmox::Backend::Live(client));
+    state.set_proxmox_error(None);
+
+    Json(json!({
+        "ok": true,
+        "error": Value::Null,
+        "persisted": persisted,
+    }))
+}
+
+/// Grille de disponibilite d'un service, calculee par le serveur.
+async fn service_heatmap(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, AppError> {
+    let hours: usize = query
+        .get("hours")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(168)
+        .clamp(1, 24 * 31);
+
+    let grid = {
+        let guard = state.services.read().await;
+        let service = guard
+            .iter()
+            .find(|service| service.name == name)
+            .ok_or_else(|| AppError::NotFound(format!("unknown service: {name}")))?;
+        crate::services::heatmap_grid(&service.buckets, hours)
+    };
+    Ok(Json(json!({ "name": name, "hours": hours, "grid": grid })))
+}
+
+/// Rapport de disponibilite au format CSV.
+async fn report_csv(
+    State(state): State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    let month = query.get("month").cloned().unwrap_or_default();
+    let rows = crate::services::monthly_report(&state, &month).await;
+
+    let mut csv = String::from("service;groupe;disponibilite;controles;incidents;indisponible;etat\n");
+    for row in rows {
+        // Sans mesure, la disponibilite est inconnue : une cellule vide
+        // vaut mieux qu'un 0,00 % qui ferait croire a une panne totale.
+        let availability = match row.get("availability").and_then(|value| value.as_f64()) {
+            Some(value) => format!("{value:.2}"),
+            None => String::new(),
+        };
+        csv.push_str(&format!(
+            "{};{};{};{};{};{};{}\n",
+            csv_field(row.get("service").and_then(|v| v.as_str()).unwrap_or("")),
+            csv_field(row.get("group").and_then(|v| v.as_str()).unwrap_or("")),
+            availability,
+            row.get("checks").and_then(|v| v.as_u64()).unwrap_or(0),
+            row.get("incidents").and_then(|v| v.as_u64()).unwrap_or(0),
+            row.get("downtime").and_then(|v| v.as_i64()).unwrap_or(0),
+            csv_field(row.get("current").and_then(|v| v.as_str()).unwrap_or("")),
+        ));
+    }
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"proxydash-disponibilite.csv\"",
+            ),
+        ],
+        csv,
+    )
+        .into_response())
+}
+
+/// Echappe une valeur pour un export CSV.
+fn csv_field(value: &str) -> String {
+    if value.contains(';') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
 async fn nodes_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let nodes = state.backend.nodes().await?;
+    let nodes = state.backend().nodes().await?;
     Ok(Json(json!(nodes)))
 }
 
 async fn guests_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let guests = state.backend.guests().await?;
+    let guests = state.backend().guests().await?;
     Ok(Json(json!(guests)))
 }
 
@@ -565,7 +855,7 @@ async fn journal_endpoint(
     State(state): State<AppState>,
     Path(node): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let entries = state.backend.journal(&node, 30).await?;
+    let entries = state.backend().journal(&node, 30).await?;
     Ok(Json(json!({ "node": node, "entries": entries })))
 }
 
@@ -575,18 +865,20 @@ async fn health() -> impl IntoResponse {
 
 async fn guest_config(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((kind, vmid)): Path<(String, u64)>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let kind = kind.to_lowercase();
     if kind != "qemu" && kind != "lxc" {
         return Err(AppError::BadRequest("unknown guest type".to_string()));
     }
-    let guests = state.backend.guests().await?;
+    let guests = state.backend().guests().await?;
     let guest = guests
         .iter()
         .find(|g| g.vmid == vmid && g.kind == kind)
         .ok_or_else(|| AppError::NotFound(format!("guest {kind}/{vmid}")))?;
-    let config = state.backend.guest_config(&guest.node, &kind, vmid).await?;
+    let config = state.backend().guest_config(&guest.node, &kind, vmid).await?;
     Ok(Json(json!({ "guest": guest, "config": config })))
 }
 
@@ -615,14 +907,14 @@ async fn guest_action(
         return Err(AppError::BadRequest(format!("unsupported action: {action}")));
     }
 
-    let guests = state.backend.guests().await?;
+    let guests = state.backend().guests().await?;
     let guest = guests
         .iter()
         .find(|g| g.vmid == vmid && g.kind == kind)
         .ok_or_else(|| AppError::NotFound(format!("guest {kind}/{vmid}")))?;
 
     state
-        .backend
+        .backend()
         .action(&guest.node, &kind, vmid, &action)
         .await?;
 
@@ -644,7 +936,7 @@ async fn guest_action(
     })))
 }
 
-async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
+pub(crate) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     let expected = {
         let config = state.config.read().await;
         match &config.server.api_token {

@@ -6,11 +6,16 @@
 host = "0.0.0.0"
 port = 8080
 
-# Jeton protege par le dashboard pour les actions Proxmox (demarrer/arreter).
-# Quand il est defini, le dashboard le demande dans les parametres.
+# Jeton protege par le dashboard. Quand il est defini, toutes les
+# ecritures (ajout, modification, suppression d'applications, actions sur
+# les machines, serveur MCP) demandent le jeton dans l'en-tete
+# "X-Api-Token". Il peut aussi venir de l'environnement, avec
+# PROXYDASH_API_TOKEN, ce qui survit aux rechargements de la configuration.
 # api_token = "un-secret-long"
 
 # Authentification HTTP basique pour l'ensemble du tableau de bord.
+# C'est la protection recommandee sur un reseau partage : sans elle,
+# toute personne du reseau local peut lire et modifier le tableau de bord.
 # [server.basic_auth]
 # username = "admin"
 # password = "un-mot-de-passe-solide"
@@ -19,10 +24,17 @@ port = 8080
 # demarrage/arreter des machines). Le reste du dashboard n'en depend pas :
 # commentez cette section pour un dashboard purely "applications".
 #
+# La connexion peut se faire de deux facons : avec un jeton d'API, ou avec
+# un identifiant et un mot de passe (un ticket de session est alors
+# ouvert a la place du jeton). Les deux se saisissent depuis l'interface,
+# dans Parametres > Proxmox.
+#
 # [proxmox]
 # endpoint = "https://pve.lan:8006"
 # token_id = "proxydash@pve!dashboard"
 # secret = "00000000-0000-0000-0000-000000000000"
+# username = "root@pam"
+# password = "un-mot-de-passe"
 # verify_tls = false
 # demo = false
 
@@ -196,7 +208,7 @@ target = "http://grafana.lan:3000/api/health"
 [[checks]]
 name = "Passerelle"
 kind = "tcp"
-host = "192.168.1.1"
+host = "192.0.2.1"
 port = 443
 interval_seconds = 30
 
