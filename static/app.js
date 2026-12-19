@@ -21,7 +21,7 @@
 
   const state = {
     data: null,
-    settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false, refresh: 0 },
+    settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false, refresh: 0, contrast: 'normal' },
     viewMode: 'grid',
     visibleServices: [],
     incidents: [],
@@ -176,9 +176,21 @@
     applySettings();
   }
 
+  function effectiveTheme() {
+    if (state.settings.theme !== 'auto') return state.settings.theme;
+    const hour = new Date().getHours();
+    return hour >= 20 || hour < 7 ? 'dark' : 'light';
+  }
+
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', effectiveTheme());
+    document.body.classList.toggle('contrast', state.settings.contrast === 'high');
+    updateThemeButton();
+  }
+
   function applySettings() {
     const root = document.documentElement;
-    root.setAttribute('data-theme', state.settings.theme);
+    root.setAttribute('data-theme', effectiveTheme());
     root.setAttribute('data-accent', state.settings.accent);
     root.setAttribute('data-density', state.settings.density);
     const accent = ACCENTS[state.settings.accent] || ACCENTS.indigo;
@@ -190,7 +202,7 @@
       /* storage unavailable */
     }
     syncSettingsUi();
-    updateThemeButton();
+    applyTheme();
   }
 
   const SUN_ICON =
@@ -216,6 +228,7 @@
     };
     setActive('#set-theme', state.settings.theme);
     setActive('#set-density', state.settings.density);
+    setActive('#set-contrast', state.settings.contrast || 'normal');
     setActive('#set-refresh', String(state.settings.refresh || 0));
     setActive('#set-notifications', state.settings.notifications ? 'on' : 'off');
     const swatches = $('#set-accent');
@@ -319,6 +332,17 @@
     return letter ? letter[0].toUpperCase() : '◆';
   };
 
+  function rebootButton(service) {
+    const guest = service.guest;
+    if (!guest) return '';
+    const label = guest.name || guest.node || 'la machine';
+    return (
+      '<button class="act reboot" data-reboot="' + guest.vmid +
+      '" data-kind="' + escapeHtml(guest.kind) +
+      '" data-guest="' + escapeHtml(label) +
+      '" title="Redemarrer ' + escapeHtml(label) + '">⟳</button>'
+    );
+  }
   function renderTile(service) {
     const status = service.status || 'pending';
     const dotClass =
@@ -385,6 +409,7 @@
           <span>${uptime}</span>
           ${sparkline(service.history || [], 'tile-spark')}
           <button class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="Ajouter aux favoris" aria-label="Ajouter aux favoris">${(favorite ? '★' : '☆')}</button>
+          ${rebootButton(service)}
           <span class="tile-open">Ouvrir ↗</span>
         </div>
       </article>
@@ -459,6 +484,24 @@
     $$('#view-mode button').forEach((button) => {
       button.classList.toggle('active', button.dataset.view === state.viewMode);
     });
+
+    if (document.body.classList.contains('status')) {
+      const up = list.filter((service) => service.status === 'up').length;
+      const down = list.filter((service) => service.status === 'down').length;
+      let head = document.querySelector('.status-head');
+      if (!head) {
+        head = document.createElement('div');
+        head.className = 'status-head';
+        const view = $('#view-apps');
+        if (view) view.insertBefore(head, view.firstChild);
+      }
+      head.innerHTML =
+        '<h2>Statut des services</h2>' +
+        '<span class="' + (down ? 'ko' : 'ok') + '">' +
+        (down ? down + ' en panne' : up + ' sur ' + list.length + ' disponibles') +
+        '</span>' +
+        '<span>mis a jour ' + fmtClock(Math.floor(Date.now() / 1000)) + '</span>';
+    }
 
     const holder = $('#apps-groups');
     if (!list.length) {
@@ -1314,11 +1357,33 @@
   /* ---------------- bindings ---------------- */
 
   function bindEvents() {
-    document.addEventListener('click', (event) => {
+    document.addEventListener('click', async (event) => {
       const favButton = event.target.closest('[data-fav]');
       if (favButton) {
         event.stopPropagation();
         toggleFavorite(favButton.dataset.fav);
+        return;
+      }
+
+      const rebootButton = event.target.closest('[data-reboot]');
+      if (rebootButton) {
+        event.stopPropagation();
+        const guest = rebootButton.dataset.guest || 'ce conteneur';
+        if (!window.confirm('Redemarrer ' + guest + ' ?')) return;
+        rebootButton.disabled = true;
+        try {
+          const response = await fetch(
+            '/api/guests/' + rebootButton.dataset.kind + '/' + rebootButton.dataset.reboot + '/reboot',
+            { method: 'POST', headers: authHeaders() },
+          );
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+          toast('ok', 'Redemarrage demande', guest);
+        } catch (err) {
+          toast('ko', 'Redemarrage impossible', err.message);
+        } finally {
+          rebootButton.disabled = false;
+        }
         return;
       }
 
@@ -1489,6 +1554,13 @@
       schedulePoll();
     });
 
+    $('#set-contrast').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-value]');
+      if (!button) return;
+      state.settings.contrast = button.dataset.value;
+      applySettings();
+    });
+
     $('#set-density').addEventListener('click', (event) => {
       const button = event.target.closest('button[data-value]');
       if (!button) return;
@@ -1556,6 +1628,9 @@
 
     setupDragAndDrop();
     setupTileDragAndDrop();
+    window.setInterval(() => {
+      if (state.settings.theme === 'auto') applyTheme();
+    }, 60000);
     /* gestion des applications */
     $('#report-month').addEventListener('change', loadReport);
     $('#report-csv').addEventListener('click', exportReportCsv);
@@ -1907,6 +1982,10 @@
     loadSettings();
     if (window.location.pathname === '/kiosk') {
       document.body.classList.add('kiosk');
+      state.group = 'all';
+    }
+    if (window.location.pathname === '/status') {
+      document.body.classList.add('status');
       state.group = 'all';
     }
     const monthInput = $('#report-month');
