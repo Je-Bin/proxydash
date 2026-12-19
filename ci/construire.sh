@@ -26,6 +26,11 @@ SORTIE="${2:-dist}"
 die() { echo "ERREUR : $*" >&2; exit 1; }
 avoir() { command -v "$1" >/dev/null 2>&1 || die "$1 est necessaire."; }
 
+if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+    # Le cargo installe par rustup n'est pas dans le PATH des shells non interactifs.
+    . "$HOME/.cargo/env"
+fi
+
 avoir cargo
 avoir clang
 avoir shasum

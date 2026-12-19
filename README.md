@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.0.0**, stable.
+Version **1.0.1**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -206,7 +206,19 @@ pveum user token add proxydash@pve dashboard --privsep 0
 ~~~
 
 Le role `PVEAuditor` donne la lecture du cluster. Pour demarrer ou arreter une VM,
-il faut un role plus large, par exemple `PVEVMAdmin`.
+il faut un role plus large, par exemple `PVEVMAdmin`. Les deux roles sont
+indispensables : avec `PVEVMAdmin` seul, `/cluster/status` repond 403.
+
+Les scripts `ci/` font ce travail en une commande, sans que le mot de passe
+transite dans un historique :
+
+~~~bash
+ci/proxmox-setup.sh      # cree le compte, attribue les roles, cree le jeton, teste et enregistre
+ci/proxmox-connect.sh    # pour un jeton deja cree
+~~~
+
+`ci/proxmox-setup.sh` demande le mot de passe de facon invisible, puis teste la
+connexion avant de l'enregistrer dans `proxydash.toml`.
 
 ### Migration depuis Dashy
 
@@ -512,10 +524,24 @@ depot (description, topics, page d'accueil).
 ci/publier.sh v1.0.0
 ~~~
 
+Sans jeton ni clone, le script prepare tout ce qu'il faut pour publier depuis
+l'interface web de GitHub : il compile les binaires, cree l'archive des sources
+et les sommes de controle.
+
+~~~bash
+ci/publier.sh --preparer v1.0.1
+~~~
+
+La release se cree alors a cette adresse, avec le tag `v1.0.1` sur la branche
+`main`, le titre `Proxydash 1.0.1`, les notes de `ci/notes/v1.0.1.md` et les
+fichiers produits par le script :
+
+https://github.com/Je-Bin/proxydash/releases/new?tag=v1.0.1
+
 Avec un jeton GitHub personnel, aucune clone n'est necessaire :
 
 ~~~bash
-GITHUB_TOKEN=ghp_xxx ci/publier.sh v1.0.0
+GITHUB_TOKEN=ghp_xxx ci/publier.sh v1.0.1
 ~~~
 
 Il equivaut a :
@@ -524,7 +550,7 @@ Il equivaut a :
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
 git add .github/workflows/release.yml && git commit -m "ci: release workflow"
 git push origin main
-git push origin HEAD:v1.0.0
+git push origin HEAD:v1.0.1
 ~~~
 
 Le workflow se declenche sur un tag `v*` comme sur une branche `v*` : dans le second
