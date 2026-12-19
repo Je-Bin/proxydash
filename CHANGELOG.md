@@ -20,6 +20,11 @@ Toutes les changements importants de Proxydash sont notes dans ce fichier.
   lui-meme au bout de dix minutes.
 - Le manifeste de l'application est desormais servi : le navigateur ne
   signale plus une ressource manquante dans sa console.
+- Le fichier de configuration ne gagne plus de lignes vides a chaque
+  modification : le nettoyage a removed 166 lignes vides accumulees dans le
+  fichier du labo, sans toucher a une seule ligne utile.
+- La version de Home Assistant est lue dans la configuration de l'instance
+  quand un jeton d'acces long terme est fourni.
 
 ### Documentation
 
