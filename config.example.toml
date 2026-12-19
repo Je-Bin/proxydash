@@ -36,6 +36,18 @@ port = 8080
 # quiet_hours = "22:00-07:00"
 # summary_hour = 8
 
+# Presentation des categories : icone et couleur.
+# [[categories]]
+# name = "Media"
+# icon = "🎬"
+# color = "#f59e0b"
+
+# Presentation des categories : icone et couleur.
+# [[categories]]
+# name = "Media"
+# icon = "🎬"
+# color = "#f59e0b"
+
 [dashboard]
 title = "Proxydash"
 refresh_seconds = 10
@@ -49,7 +61,7 @@ favicons = true
 #   icon        : emoji affiche sur la tuile
 #   group       : categorite, affichee dans la barre laterale
 #   description : courte phrase sous le nom
-#   check       : http | tcp | dns | none
+#   check       : http | tcp | dns | icmp | none
 #   target      : url pour http, host:port pour tcp, host pour dns
 #   interval_seconds : frequence de la sonde
 #   expect_status : code HTTP attendu (200 par defaut)
