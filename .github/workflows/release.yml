@@ -33,6 +33,8 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: taiki-e/setup-cross-toolchain-action@v1.46.1
+        with:
+          target: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
       - name: Prepare
