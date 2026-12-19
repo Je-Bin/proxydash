@@ -1,0 +1,17 @@
+name: Rapport de bug
+description: Signaler un probleme
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: quoi
+    attributes:
+      label: Que fait le tableau de bord ?
+      placeholder: Description du probleme
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Version et OS
+      description: Version de Proxydash, systeme et version du noyau
