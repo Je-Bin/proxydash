@@ -211,6 +211,38 @@ impl Probe {
     }
 }
 
+/// Parse the round trip time out of a ping output.
+fn parse_ping_time(text: &str) -> Option<u64> {
+    let index = text.find("time=")? + 5;
+    let rest = &text[index..];
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+    let value: f64 = rest[..end].parse().ok()?;
+    Some(value.round() as u64)
+}
+
+/// Measure the ICMP round trip time with the system ping.
+async fn icmp_ping(host: &str, timeout_ms: u64) -> Result<u64, String> {
+    let mut command = tokio::process::Command::new("ping");
+    command.arg("-c").arg("1");
+    if cfg!(target_os = "macos") {
+        command.arg("-W").arg(timeout_ms.max(100).to_string());
+    } else {
+        command.arg("-W").arg((timeout_ms / 1000).max(1).to_string());
+    }
+    command.arg(host);
+
+    let output = command.output().await.map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_ping_time(&text).ok_or_else(|| {
+        let error = String::from_utf8_lossy(&output.stderr);
+        if error.trim().is_empty() {
+            "ping sans reponse".to_string()
+        } else {
+            error.trim().chars().take(60).collect()
+        }
+    })
+}
+
 async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
     let kind = cfg.check.clone().unwrap_or_default().to_lowercase();
     let timeout = Duration::from_millis(cfg.timeout_ms.max(500));
@@ -243,6 +275,13 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
                 }
                 Ok(Err(e)) => Probe::down(e.to_string()),
                 Err(_) => Probe::down("timeout"),
+            }
+        }
+        "icmp" => {
+            let host = target.split_whitespace().next().unwrap_or(&target).to_string();
+            match icmp_ping(&host, cfg.timeout_ms).await {
+                Ok(latency) => Probe::up(latency),
+                Err(e) => Probe::down(e),
             }
         }
         "http" | "https" => {
