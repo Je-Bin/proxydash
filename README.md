@@ -456,21 +456,25 @@ Linux (amd64, arm64, musl) et publie une release a chaque tag `v*`.
 
 Le workflow doit se trouver dans `.github/workflows/` pour que GitHub l'execute. Si votre
 compte ou votre application GitHub ne dispose pas de la permission d'ecrire dans ce
-dossier, ajoutez le fichier a la main depuis l'interface de GitHub, ou avec :
+dossier, le script `ci/publier.sh` fait tout a la place : il installe le workflow,
+pousse le code, puis declenche la construction des binaires.
+
+~~~bash
+ci/publier.sh v0.8.0
+~~~
+
+Il equivaut a :
 
 ~~~bash
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
 git add .github/workflows/release.yml && git commit -m "ci: release workflow"
 git push origin main
+git push origin HEAD:v0.8.0
 ~~~
 
-Ensuite, chaque tag publie une release avec les binaires :
-
-~~~bash
-git tag v0.8.0 && git push origin v0.8.0
-~~~
-
-Le journal des versions est dans `CHANGELOG.md`.
+Le workflow se declenche sur un tag `v*` comme sur une branche `v*` : dans le second
+cas, c'est lui qui cree le tag et la release. Le journal des versions est dans
+`CHANGELOG.md`.
 
 ## Developpement
 
