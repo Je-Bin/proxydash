@@ -187,6 +187,10 @@ pub struct ServiceConfig {
     /// Probe kind: http, tcp, dns or none.
     #[serde(default)]
     pub check: Option<String>,
+    /// Send a webhook when this service changes state. Enabled by default,
+    /// can be turned off per application.
+    #[serde(default = "default_true")]
+    pub notify: bool,
     /// Credentials for HTTP basic authentication, "user:password".
     #[serde(default)]
     pub auth: Option<String>,
@@ -236,6 +240,7 @@ impl Default for ServiceConfig {
             description: None,
             tags: Vec::new(),
             check: None,
+            notify: default_true(),
             auth: None,
             version_url: None,
             version_path: None,
@@ -346,6 +351,7 @@ impl CheckConfig {
             description: None,
             tags: Vec::new(),
             check: Some(kind),
+            notify: default_true(),
             auth: None,
             version_url: None,
             version_path: None,
