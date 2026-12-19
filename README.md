@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.0.3**, stable.
+Version **1.0.4**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -28,8 +28,13 @@ Proxmox, il se lance, ca suffit.
 - **Versions detectees toutes seules.** La version de chaque application est cherchee
   sans configuration : sondes propres a chaque famille d'applications, puis analyse
   de la page HTML quand l'API est protegee par une cle. La tuile affiche le badge
-  `v3.5.2`, et la pastille orange `↑ MAJ` signale qu'une version plus recente
-  est publiee. Le detail de l'application indique la source de la version.
+  `v3.5.2`, la pastille orange `↑ MAJ` signale qu'une version plus recente est
+  publiee, la pastille verte `Up to date` que l'application est a jour. Le detail
+  de l'application indique la source de la version.
+- **Les mises a jour regroupees.** Le volet de gauche ouvre sur les applications,
+  puis sur les mises a jour, qui ne montrent que celles a mettre a jour, puis sur
+  le cluster, les favoris, les incidents, le rapport et la gestion. Les
+  categories du labo restent en bas, dans l'ordre que vous avez choisi.
 - **Des widgets qui marchent.** Dashy bloque sur CORS quand une application expose une API.
   Proxydash appelle les API depuis le serveur : Nextcloud, Sonarr, Pi-hole, Uptime Kuma,
   Home Assistant... affichent leurs chiffres sans configuration CORS.

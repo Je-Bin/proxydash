@@ -2,6 +2,26 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.4 - 19 decembre 2026
+
+### Volet de gauche
+
+- Une categorie **Mises a jour** regroupe automatiquement les applications dont
+  une version plus recente est publiee. Son nombre suit les mises a jour
+  detectees, la pastille passe de l orange quand il y en a.
+- Le volet est reordonne : les applications, les mises a jour, le cluster, les
+  favoris, les incidents, les problemes, le rapport, la gestion, puis les
+  categories. Proxmox VE n'est plus relague en bas de liste.
+
+### Versions
+
+- La pastille verte affiche desormais **Up to date** quand l'application est a
+  jour de sa version publiee.
+- La version de Vaultwarden est lue sur son point de terminaison public, qui
+  annonce la version du serveur.
+- La version de Proxmox VE est lue sur le noeud : l API du cluster ne la
+  publie pas sur une page lisible sans authentification.
+
 ## 1.0.3 - 19 decembre 2026
 
 ### Corrections

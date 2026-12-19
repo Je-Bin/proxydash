@@ -176,7 +176,8 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         match_name: "vaultwarden",
-        probes: &[Probe { path: "/alive", json_path: None }],
+        // /api/config est public et annonce la version du serveur.
+        probes: &[Probe { path: "/api/config", json_path: Some("version") }],
         repo: Some("dani-garcia/vaultwarden"),
         html: true,
     },

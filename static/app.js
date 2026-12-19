@@ -357,17 +357,25 @@
 
     const items = [];
     const down = services.filter((service) => service.status === 'down').length;
-    items.push(navItem('all', '🗂', 'Toutes les applications', services.length, down ? 'ko' : 'ok'));
+    const updates = services.filter((service) => service.update_available === true).length;
     const openIncidents = (state.incidents || []).filter((incident) => !incident.end).length;
+
+    // Vues principales : les applications, les mises a jour, le cluster, puis
+    // le suivi. Le cluster reste visible sans faire defiler le volet.
+    items.push(navItem('all', '🗂', 'Toutes les applications', services.length, down ? 'ko' : 'ok'));
+    items.push(navItem('updates', '⬆', 'Mises a jour', updates, updates ? 'warn' : 'idle'));
+    items.push(
+      navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
+    );
+    items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
     items.push(
       navItem('incidents', '⚑', 'Incidents', (state.incidents || []).length, openIncidents ? 'ko' : 'ok'),
     );
+    if (down) items.push(navItem('problems', '⚠', 'Problemes', down, 'ko'));
     items.push(navItem('report', '📈', 'Rapport de disponibilite', services.length));
-    items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
     if (state.configWritable) {
       items.push(navItem('manage', '⚙', 'Gestion des applications', services.length));
     }
-    if (down) items.push(navItem('problems', '⚠', 'Problemes', down, 'ko'));
     items.push('<div class="nav-sep">Categories</div>');
     groups.forEach((group) => {
       const groupDown = services.filter(
@@ -385,10 +393,6 @@
         ),
       );
     });
-    items.push('<div class="nav-sep">Infrastructure</div>');
-    items.push(
-      navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
-    );
     const navHtml = items.join('');
     if (navHtml !== lastNavHtml) {
       lastNavHtml = navHtml;
@@ -475,7 +479,7 @@
     const update = service.update_available === true
       ? '<span class="version update">↑ MAJ</span>'
       : service.update_available === false
-        ? '<span class="version ok">a jour</span>'
+        ? '<span class="version ok">Up to date</span>'
         : '';
     const homeAssistant =
       service.ha_problems === null || service.ha_problems === undefined
@@ -558,6 +562,7 @@
     const list = services.filter((service) => {
       if (state.group === 'fav' && state.favorites.indexOf(service.name) === -1) return false;
       if (state.group === 'problems' && service.status !== 'down') return false;
+      if (state.group === 'updates' && service.update_available !== true) return false;
       if (state.filters.status === 'up' && service.status !== 'up') return false;
       if (state.filters.status === 'down' && service.status !== 'down') return false;
       if (state.filters.status === 'unstable') {
@@ -617,7 +622,7 @@
     let gridHtml = '';
     if (!list.length) {
       gridHtml = '<p class="empty">Aucune application ne correspond a ce filtre.</p>';
-    } else if (state.group === 'all' || state.group === 'fav') {
+    } else if (state.group === 'all' || state.group === 'fav' || state.group === 'updates') {
       const byGroup = {};
       list.forEach((service) => {
         const key = service.group || 'Sans categorie';
@@ -675,7 +680,7 @@
               const update = service.update_available === true
                 ? ' <span class="version update">↑ MAJ</span>'
                 : service.update_available === false
-                  ? ' <span class="version ok">a jour</span>'
+                  ? ' <span class="version ok">Up to date</span>'
                   : '';
               const latencyValue = toNumber(service.latency_ms, null);
               const uptimeValue = toNumber(service.uptime_pct, null);
@@ -703,6 +708,8 @@
     $('#apps-title').textContent =
       state.group === 'fav'
         ? 'Favoris'
+        : state.group === 'updates'
+          ? 'Mises a jour'
         : state.group === 'problems'
           ? 'Problemes'
         : state.group.indexOf('group:') === 0

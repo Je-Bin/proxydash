@@ -124,6 +124,38 @@ fn pve_version(details: &[Result<NodeStatus, AppError>]) -> Option<String> {
     })
 }
 
+/// Complete la version des applications qui pointent sur le cluster.
+///
+/// La connexion au cluster donne deja sa version : l application qui y renvoie
+/// n'a pas d autre moyen de l'apprendre.
+fn complete_cluster_version(services: &mut Value, endpoint: &str, version: Option<&str>) {
+    let Some(version) = version else { return; };
+    if endpoint.is_empty() {
+        return;
+    }
+    let Some(items) = services.as_array_mut() else { return; };
+    for item in items {
+        let url = item
+            .get("url")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        if !url.starts_with(endpoint) {
+            continue;
+        }
+        let sans_version = item
+            .get("version")
+            .map(|value| value.is_null())
+            .unwrap_or(true);
+        if !sans_version {
+            continue;
+        }
+        if let Some(object) = item.as_object_mut() {
+            object.insert("version".to_string(), json!(version));
+            object.insert("version_source".to_string(), json!("cluster"));
+        }
+    }
+}
+
 async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let backend = state.backend();
 
@@ -148,9 +180,15 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
 
     // Les versions recentes de Proxmox ne renvoient pas la version du
     // cluster : elle est prise sur le noeud, qui annonce "pve-manager/...".
+    // L API du cluster ne publie pas sa version sur une page lisible sans
+    // authentification : le noeud, lui, l annonce.
+    let version_pve: Option<String> = match cluster.version {
+        Some(_) => None,
+        None => pve_version(&details),
+    };
     let version_cluster: Value = match cluster.version {
         Some(version) => json!(version),
-        None => match pve_version(&details) {
+        None => match &version_pve {
             Some(version) => json!(version),
             None => Value::Null,
         },
@@ -162,6 +200,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             .map(|n| backend.tasks(n.node.as_deref().unwrap_or(""), 25)),
     )
     .await;
+
 
     let mut tasks: Vec<Task> = Vec::new();
     for list in task_lists {
@@ -182,7 +221,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
 
     // Les tuiles sont.serialisees sous le verrou, sans copie complete :
     // chaque tuile conserve sept jours de mesures, la copie coutait cher.
-    let (services, groups, services_total, services_up, services_down) = {
+    let (mut services, groups, services_total, services_up, services_down) = {
         let guard = state.services.read().await;
         let mut groups: BTreeMap<String, usize> = BTreeMap::new();
         let mut up = 0usize;
@@ -203,6 +242,13 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
         let services = serde_json::to_value(&*guard).unwrap_or(Value::Null);
         (services, groups, total, up, down)
     };
+
+    // L application qui pointe sur le cluster affiche sa version.
+    let endpoint = {
+        let config = state.config.read().await;
+        config.proxmox.endpoint.clone()
+    };
+    complete_cluster_version(&mut services, &endpoint, version_pve.as_deref());
 
     let storage_items: Vec<Value> = storage
         .iter()
