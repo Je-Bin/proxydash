@@ -23,6 +23,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/overview", get(overview))
         .route("/api/services", get(services_endpoint))
         .route("/api/incidents", get(incidents_endpoint))
+        .route("/api/report", get(report_endpoint))
         .route("/api/config", get(config_endpoint))
         .route("/api/config/services", get(config_services).post(create_service))
         .route("/api/config/services/order", post(reorder_services))
@@ -470,6 +471,73 @@ async fn reorder_services(
     crate::configedit::reorder(&path, &names).map_err(|e| AppError::Internal(e.to_string()))?;
     reload_config(&state).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Availability report for one month, per service.
+async fn report_endpoint(
+    State(state): State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, AppError> {
+    let month = query.get("month").cloned().unwrap_or_default();
+    let (year, month_number) = match month.split_once('-') {
+        Some((year, month)) => (
+            year.parse::<i32>().unwrap_or(1970),
+            month.parse::<u32>().unwrap_or(1).clamp(1, 12),
+        ),
+        None => (1970, 1),
+    };
+    let start = chrono::NaiveDate::from_ymd_opt(year, month_number, 1)
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .and_then(|date| date.and_local_timezone(chrono::Local).single())
+        .map(|date| date.timestamp())
+        .unwrap_or(0);
+    let end = chrono::NaiveDate::from_ymd_opt(
+        if month_number == 12 { year + 1 } else { year },
+        if month_number == 12 { 1 } else { month_number + 1 },
+        1,
+    )
+    .and_then(|date| date.and_hms_opt(0, 0, 0))
+    .and_then(|date| date.and_local_timezone(chrono::Local).single())
+    .map(|date| date.timestamp())
+    .unwrap_or(start);
+
+    let services = { state.services.read().await.clone() };
+    let incidents = { state.incidents.read().await.clone() };
+
+    let rows: Vec<Value> = services
+        .iter()
+        .map(|service| {
+            let mut ok = 0u32;
+            let mut total = 0u32;
+            for bucket in &service.buckets {
+                if bucket.ts >= start && bucket.ts < end {
+                    ok += bucket.ok;
+                    total += bucket.total;
+                }
+            }
+            let related: Vec<&crate::state::Incident> = incidents
+                .iter()
+                .filter(|incident| incident.service == service.name && incident.start >= start)
+                .collect();
+            let downtime: i64 = related.iter().filter_map(|i| i.duration).sum();
+            json!({
+                "service": service.name,
+                "group": service.group,
+                "availability": if total > 0 { ok as f64 / total as f64 * 100.0 } else { 100.0 },
+                "checks": total,
+                "incidents": related.len(),
+                "downtime": downtime,
+                "current": service.status,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "month": month,
+        "start": start,
+        "end": end,
+        "rows": rows,
+    })))
 }
 
 async fn incidents_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
