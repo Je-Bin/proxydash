@@ -2,6 +2,18 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.5 - 19 decembre 2026
+
+### Interface
+
+- La pastille de mise a jour quitte la ligne du titre et se pose dans le coin
+  haut gauche de la tuile. Hors du flux du texte, elle ne peut plus deborder,
+  tronquer le nom de l application ni recouvrir l icone.
+- Une bande est reservee en haut des tuiles : les icones restent alignees entre
+  elles, que la tuile porte une pastille ou non.
+- La pastille garde son texte et son infobulle : `Up to date` quand
+  l application est a jour, `↑ MAJ` quand une version plus recente existe.
+
 ## 1.0.4 - 19 decembre 2026
 
 ### Volet de gauche

@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.0.4**, stable.
+Version **1.0.5**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a

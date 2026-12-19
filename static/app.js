@@ -476,10 +476,12 @@
     const version = service.version
       ? '<span class="version"' + versionHint(service) + '>v' + escapeHtml(service.version) + '</span>'
       : '';
+    /* La pastille de mise a jour est posee dans le coin de la tuile :
+       hors du flux du titre, elle ne peut plus deborder. */
     const update = service.update_available === true
-      ? '<span class="version update">↑ MAJ</span>'
+      ? '<span class="version update tile-badge">↑ MAJ</span>'
       : service.update_available === false
-        ? '<span class="version ok">Up to date</span>'
+        ? '<span class="version ok tile-badge">Up to date</span>'
         : '';
     const homeAssistant =
       service.ha_problems === null || service.ha_problems === undefined
@@ -490,10 +492,11 @@
 
     return `
       <article class="tile" draggable="true" tabindex="0" role="link" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(safeUrl(service.url))}" aria-label="${escapeHtml(service.name)}">
+        ${update}
         <div class="tile-icon">${image}<span class="tile-glyph">${escapeHtml(fallback)}</span></div>
         <div class="tile-body">
           <div class="tile-title">
-            <h3>${escapeHtml(service.name)}</h3>${version}${update}${homeAssistant}
+            <h3>${escapeHtml(service.name)}</h3>${version}${homeAssistant}
           </div>
           <p>${escapeHtml(service.description || service.group || '')}</p>
         </div>
