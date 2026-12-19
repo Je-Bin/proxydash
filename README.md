@@ -201,7 +201,7 @@ TOML et s'applique immediatement, sans redemarrage. Deux modes sont acceptes :
 
 ~~~bash
 pveum user add proxydash@pve
-pveum aclmod / -user proxydash@pve -role PVEAuditor
+pveum aclmod / -user proxydash@pve -role PVEAuditor,PVEVMAdmin
 pveum user token add proxydash@pve dashboard --privsep 0
 ~~~
 

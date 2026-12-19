@@ -886,7 +886,7 @@
 
   const PVE_COMMANDS = [
     'pveum user add proxydash@pve',
-    'pveum aclmod / -user proxydash@pve -role PVEAuditor',
+    'pveum aclmod / -user proxydash@pve -role PVEAuditor,PVEVMAdmin',
     'pveum user token add proxydash@pve proxydash --privsep 0',
   ];
 

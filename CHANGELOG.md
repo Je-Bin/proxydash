@@ -2,6 +2,37 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.1 - 19 decembre 2026
+
+### Connexion a Proxmox VE
+
+- Le tableau de bord est desormais raccorde a un cluster Proxmox VE reel :
+  cluster, noeuds, machines virtuelles et conteneurs, demarrage et arret en
+  un clic.
+- Un compte de service dedie (`proxydash@pve`) est cree avec les roles
+  `PVEAuditor` et `PVEVMAdmin`. `PVEAuditor` est indispensable : il porte
+  la permission `Sys.Audit` demandee par `/cluster/status`.
+- Le role unique ne suffisait pas : `PVEVMAdmin` seul renvoyait une erreur
+  403 sur la lecture du cluster.
+
+### Corrections
+
+- Les champs booleens de l'API Proxmox sont desormais lus qu'ils soient
+  envoyes comme `true`/`false` ou comme `0`/`1`. Les conteneurs et les
+  stockages etaient rejetes au moment de la lecture.
+- L'etat du cluster est lu dans les deux formes renvoyees par Proxmox : une
+  entree par noeud sur les versions recentes, un objet unique sur les
+  anciennes. Le nom du cluster et le nombre de noeuds ne sont plus vides.
+- Le nom d'un noeud est reconstruit quand l'API ne le fournit pas.
+- La liste des noeuds est une liste de noms comme attendu par l'interface.
+
+### Outils
+
+- `ci/proxmox-setup.sh` prepare et raccorde le cluster en une commande : il
+  cree le compte de service, attribue les roles, cree le jeton, puis teste et
+  enregistre la connexion. Le mot de passe est demande de facon invisible.
+- `ci/proxmox-connect.sh` raccorde un jeton deja cree.
+
 ## 1.0.0 - 19 decembre 2026
 
 Premiere version stable de Proxydash. Le tableau de bord est complet, les
