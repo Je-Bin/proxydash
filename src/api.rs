@@ -599,6 +599,48 @@ impl ProxmoxRequest {
 }
 
 /// Etat de la connexion au cluster Proxmox.
+/// Nom du cluster, noeuds et nombre de noeuds.
+///
+/// Les versions recentes de Proxmox renvoient une entree par noeud, les
+/// anciennes un objet unique avec un compte. Les deux formes sont lues.
+fn cluster_identity(payload: &Value) -> (String, Vec<String>, u64) {
+    if let Some(liste) = payload.as_array() {
+        let noms: Vec<String> = liste
+            .iter()
+            .filter_map(|noeud| {
+                noeud
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .collect();
+        let nom = noms
+            .first()
+            .cloned()
+            .or_else(|| {
+                liste
+                    .first()
+                    .and_then(|n| n.get("cluster-id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "Proxmox".to_string());
+        let total = liste.len() as u64;
+        return (nom, noms, total);
+    }
+
+    let nom = payload
+        .get("name")
+        .and_then(|value| value.as_str())
+        .unwrap_or("Proxmox")
+        .to_string();
+    let total = payload
+        .get("nodes")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0);
+    (nom, Vec::new(), total)
+}
+
 async fn proxmox_status(State(state): State<AppState>) -> Json<Value> {
     let config = { state.config.read().await.clone() };
     let credentials = ProxmoxCredentials::from(&config.proxmox);
@@ -642,16 +684,8 @@ async fn proxmox_status(State(state): State<AppState>) -> Json<Value> {
             Ok(payload) => {
                 connected = true;
                 error = None;
-                let name = payload
-                    .get("name")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("Proxmox")
-                    .to_string();
-                let nodes = payload
-                    .get("nodes")
-                    .and_then(|value| value.as_u64())
-                    .unwrap_or(0);
-                cluster = json!({ "name": name, "nodes": nodes });
+                let (name, nodes, count) = cluster_identity(&payload);
+                cluster = json!({ "name": name, "nodes": nodes, "node_count": count });
             }
             Err(failure) => {
                 error = Some(failure.to_string());

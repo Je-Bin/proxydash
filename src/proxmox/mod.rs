@@ -48,7 +48,20 @@ impl Backend {
 
     pub async fn nodes(&self) -> Result<Vec<ClusterResource>, AppError> {
         match self {
-            Self::Live(c) => c.get_data("/cluster/resources?type=node").await,
+            Self::Live(c) => {
+                let mut resources: Vec<ClusterResource> =
+                    c.get_data("/cluster/resources?type=node").await?;
+                // L'API ne renvoie pas de "name" pour un noeud : on le
+                // reconstruit a partir du champ "node" ou de l'identifiant.
+                for resource in resources.iter_mut() {
+                    if resource.name.is_none() {
+                        resource.name = resource.node.clone().or_else(|| {
+                            resource.id.rsplit('/').next().map(str::to_string)
+                        });
+                    }
+                }
+                Ok(resources)
+            }
             Self::Demo(d) => Ok(d.nodes()),
             Self::Unavailable => Ok(Vec::new()),
         }

@@ -1,5 +1,30 @@
 use serde::{Deserialize, Serialize};
 
+/// Accepte un booleen (true/false) comme un entier (0/1).
+///
+/// Proxmox renvoie selon les version 0 ou 1 la ou un booleen est attendu :
+/// "template": 0 pour un conteneur, "active": 1 pour un stockage. Une
+/// deserialisation stricte echouerait sur la reponse entiere.
+fn booleen_ou_entier<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Valeur {
+        Booleen(bool),
+        Entier(i64),
+        Flottant(f64),
+    }
+
+    match Option::<Valeur>::deserialize(deserializer)? {
+        Some(Valeur::Booleen(v)) => Ok(Some(v)),
+        Some(Valeur::Entier(v)) => Ok(Some(v != 0)),
+        Some(Valeur::Flottant(v)) => Ok(Some(v != 0.0)),
+        None => Ok(None),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct ClusterStatus {
     #[serde(default)]
@@ -48,7 +73,7 @@ pub struct ClusterResource {
     pub netin: Option<u64>,
     #[serde(default)]
     pub netout: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "booleen_ou_entier")]
     pub template: Option<bool>,
     #[serde(default)]
     pub tags: Option<String>,
@@ -60,9 +85,9 @@ pub struct ClusterResource {
     pub content: Option<String>,
     #[serde(default)]
     pub plugintype: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "booleen_ou_entier")]
     pub active: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "booleen_ou_entier")]
     pub enabled: Option<bool>,
     #[serde(default)]
     pub total: Option<u64>,
@@ -277,5 +302,42 @@ impl StorageEntry {
             Some(serde_json::Value::String(s)) => s == "1" || s.eq_ignore_ascii_case("true"),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_booleen_lit_comme_un_entier() {
+        let json = r#"{
+            "id": "qemu/100", "type": "qemu", "vmid": 100, "name": "Test",
+            "template": 0, "active": 1, "enabled": 0
+        }"#;
+        let ressource: ClusterResource = serde_json::from_str(json).unwrap();
+        assert_eq!(ressource.template, Some(false));
+        assert_eq!(ressource.active, Some(true));
+        assert_eq!(ressource.enabled, Some(false));
+    }
+
+    #[test]
+    fn un_booleen_lit_comme_un_booleen() {
+        let json = r#"{"id": "lxc/101", "type": "lxc", "template": true}"#;
+        let ressource: ClusterResource = serde_json::from_str(json).unwrap();
+        assert_eq!(ressource.template, Some(true));
+    }
+
+    #[test]
+    fn un_stockage_lit_correctement() {
+        let json = r#"{
+            "id": "storage/ProxMox/local", "type": "storage", "storage": "local",
+            "node": "ProxMox", "status": "available", "active": 1, "enabled": 1,
+            "total": 100, "used": 42, "avail": 58, "shared": 0
+        }"#;
+        let ressource: ClusterResource = serde_json::from_str(json).unwrap();
+        assert_eq!(ressource.kind, "storage");
+        assert_eq!(ressource.active, Some(true));
+        assert_eq!(ressource.total, Some(100));
     }
 }
