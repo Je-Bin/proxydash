@@ -24,7 +24,12 @@ pub struct AppState {
     pub config: Arc<RwLock<Config>>,
     /// Effective service list: the file configuration, or the demo stack.
     pub service_configs: Arc<RwLock<Vec<crate::config::ServiceConfig>>>,
-    pub backend: Backend,
+    /// Cluster Proxmox, echangeable a chaud quand la connexion change.
+    pub backend: Arc<std::sync::RwLock<Backend>>,
+    /// Derniere erreur rencontree en interrogeant le cluster.
+    pub proxmox_error: Arc<std::sync::RwLock<Option<String>>>,
+    /// Memoire utilisee par le processus.
+    pub rss: crate::metrics::RssCache,
     pub metrics: Arc<RwLock<HashMap<String, MetricHistory>>>,
     pub services: Arc<RwLock<Vec<ServiceState>>>,
     pub guest_states: Arc<RwLock<HashMap<(String, u64), String>>>,
@@ -32,6 +37,9 @@ pub struct AppState {
     /// History of the outages, one entry per incident.
     pub incidents: Arc<RwLock<Vec<Incident>>>,
     pub http: reqwest::Client,
+    /// Client qui accepte les certificats auto-signes, reserve aux
+    /// applications qui en utilisent.
+    pub http_insecure: reqwest::Client,
     pub events: broadcast::Sender<ServerEvent>,
     pub started_at: DateTime<Utc>,
     config_stamp: Arc<Mutex<Option<SystemTime>>>,
@@ -132,7 +140,18 @@ impl AppState {
             .map(ServiceState::from_config)
             .collect::<Vec<_>>();
 
-        let http = reqwest::Client::builder()
+        // Deux clients : l'un verifie les certificats (par defaut),
+        // l'autre les accepte pour les applications a certificat
+        // auto-signe. Le client strict est utilise par defaut : il emporte
+        // les cles d'API et les jetons, qui ne doivent pas circuler en
+        // clair vers un intrus.
+        let strict = reqwest::Client::builder()
+            .danger_accept_invalid_certs(false)
+            .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
+        let permissive = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
             .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(15))
@@ -147,13 +166,16 @@ impl AppState {
         Self {
             config: Arc::new(RwLock::new(config.as_ref().clone())),
             service_configs: Arc::new(RwLock::new(service_configs)),
-            backend,
+            backend: Arc::new(std::sync::RwLock::new(backend)),
+            proxmox_error: Arc::new(std::sync::RwLock::new(None)),
+            rss: crate::metrics::RssCache::default(),
             metrics: Arc::new(RwLock::new(HashMap::new())),
             services: Arc::new(RwLock::new(services)),
             guest_states: Arc::new(RwLock::new(HashMap::new())),
             icons: crate::icon::IconCache::new(),
             incidents: Arc::new(RwLock::new(Vec::new())),
-            http,
+            http: strict,
+            http_insecure: permissive,
             events,
             started_at: Utc::now(),
             config_stamp: Arc::new(Mutex::new(stamp)),
@@ -164,10 +186,82 @@ impl AppState {
         let _ = self.events.send(event);
     }
 
+    /// Copie du backend courant, pour l'interroger sans bloquer.
+    pub fn backend(&self) -> Backend {
+        self.backend
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| Backend::unavailable())
+    }
+
+    /// Remplace le backend Proxmox, par exemple apres une connexion.
+    pub fn set_backend(&self, backend: Backend) {
+        if let Ok(mut guard) = self.backend.write() {
+            *guard = backend;
+        }
+    }
+
+    /// Memoire du processus, en octets.
+    pub fn rss_bytes(&self) -> Option<u64> {
+        self.rss.get()
+    }
+
+    /// Note l'erreur du cluster pour l'afficher dans l'interface.
+    pub fn set_proxmox_error(&self, error: Option<String>) {
+        if let Ok(mut guard) = self.proxmox_error.write() {
+            *guard = error;
+        }
+    }
+
+    /// Derniere erreur du cluster.
+    pub fn proxmox_error(&self) -> Option<String> {
+        self.proxmox_error
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    /// Relit le fichier de configuration et applique les changements.
+    ///
+    /// Le backend Proxmox est reconstruit : ajouter une section [proxmox]
+    /// dans le fichier suffit ainsi, sans redemarrage.
+    pub async fn reload_from_disk(&self) -> Result<(), crate::error::AppError> {
+        let path = { self.config.read().await.source_path.clone() };
+        let Some(path) = path else {
+            return Err(crate::error::AppError::BadRequest(
+                "configuration sans fichier".to_string(),
+            ));
+        };
+        let config = crate::config::Config::from_file(&path)
+            .map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
+        self.apply_config(std::sync::Arc::new(config)).await;
+        self.rebuild_backend().await;
+        Ok(())
+    }
+
+    /// Reconstruit le backend Proxmox a partir de la configuration.
+    pub async fn rebuild_backend(&self) {
+        let config = { self.config.read().await.clone() };
+        let backend = if config.proxmox.demo {
+            crate::proxmox::Backend::demo()
+        } else if config.proxmox.endpoint.trim().is_empty() {
+            crate::proxmox::Backend::unavailable()
+        } else {
+            match crate::proxmox::client::ProxmoxClient::new(&config.proxmox) {
+                Ok(client) => crate::proxmox::Backend::Live(client),
+                Err(failure) => {
+                    tracing::warn!("cluster Proxmox indisponible: {failure}");
+                    crate::proxmox::Backend::unavailable()
+                }
+            }
+        };
+        self.set_backend(backend);
+    }
+
     /// Apply a new configuration, keeping the history of the services that stay.
     pub async fn apply_config(&self, config: Arc<Config>) {
         let mut configs = config.services.clone();
-        if configs.is_empty() && self.backend.is_demo() {
+        if configs.is_empty() && self.backend().is_demo() {
             configs = crate::proxmox::demo::demo_services();
         }
 
@@ -202,6 +296,7 @@ impl AppState {
         }
 
         *self.config.write().await = config.as_ref().clone();
+        self.rebuild_backend().await;
     }
 
     /// Reload the configuration file when it changes on disk.
@@ -316,13 +411,13 @@ impl AppState {
     }
 
     async fn collect_metrics(&self) -> Result<(), AppError> {
-        let nodes = self.backend.nodes().await?;
+        let nodes = self.backend().nodes().await?;
         for node in &nodes {
             let name = match &node.node {
                 Some(n) => n.clone(),
                 None => continue,
             };
-            let status = match self.backend.node_status(&name).await {
+            let status = match self.backend().node_status(&name).await {
                 Ok(s) => s,
                 Err(e) => {
                     tracing::debug!("node status {name} failed: {e}");
@@ -357,7 +452,7 @@ impl AppState {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
-            let guests = match self.backend.guests().await {
+            let guests = match self.backend().guests().await {
                 Ok(g) => g,
                 Err(e) => {
                     tracing::debug!("guest watch failed: {e}");
@@ -401,7 +496,7 @@ impl AppState {
         let mut seen: Vec<String> = Vec::new();
         loop {
             ticker.tick().await;
-            let nodes = match self.backend.nodes().await {
+            let nodes = match self.backend().nodes().await {
                 Ok(n) => n,
                 Err(_) => continue,
             };
@@ -411,7 +506,7 @@ impl AppState {
                     Some(n) => n,
                     None => continue,
                 };
-                let tasks = match self.backend.tasks(&name, 20).await {
+                let tasks = match self.backend().tasks(&name, 20).await {
                     Ok(t) => t,
                     Err(_) => continue,
                 };
