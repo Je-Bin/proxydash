@@ -71,8 +71,8 @@
         <span class="view-sub" id="apps-sub"></span>
         <input type="search" id="apps-search" placeholder="Filtrer les applications…" autocomplete="off" spellcheck="false">
         <div class="seg" id="view-mode" role="group">
-          <button type="button" data-view="grid" class="active" title="Tuiles">▦</button>
-          <button type="button" data-view="list" title="Liste dense">☰</button>
+          <button type="button" data-view="grid" class="active" title="Tuiles" aria-label="Vue en tuiles">▦</button>
+          <button type="button" data-view="list" title="Liste dense" aria-label="Vue en liste dense">☰</button>
         </div>
       </div>
       <div class="filters-row" id="filters-row">
@@ -211,7 +211,7 @@
 <div class="modal" id="palette" hidden>
   <div class="palette-box" role="dialog" aria-modal="true" aria-label="Palette de commandes">
     <div class="modal-head">
-      <input id="palette-input" type="text" placeholder="Application, machine, nœud ou action…" autocomplete="off" spellcheck="false">
+      <input id="palette-input" type="text" placeholder="Application, machine, noeud ou action…" autocomplete="off" spellcheck="false">
       <button class="icon-btn" id="palette-close" type="button" aria-label="Fermer">✕</button>
     </div>
     <div class="palette-results" id="palette-results"></div>
@@ -283,10 +283,10 @@
     </div>
     <p class="hint" id="pve-status">Aucun cluster Proxmox configure.</p>
     <label class="field">
-      <span>Jeton API (actions Proxmox)</span>
+      <span>Jeton API (ecritures et actions Proxmox)</span>
       <input type="password" id="set-token" placeholder="inutile si non configure" autocomplete="off">
     </label>
-    <p class="hint">Le jeton est garde uniquement dans cette session.</p>
+    <p class="hint">Le jeton est demande si un jeton est configure sur le serveur. Il est garde uniquement dans cette session.</p>
     <label class="field">
       <span>Webhook de notification</span>
       <input type="text" id="set-webhook" placeholder="http://ntfy.lan/proxydash" autocomplete="off">
@@ -301,7 +301,7 @@
       </div>
     </label>
     <p class="hint">Le webhook se configure dans la section <code>[notify]</code> du fichier TOML.</p>
-    <a class="kiosk-link" id="kiosk-link" href="/kiosk" target="_blank">Ouvrir le mode TV (kiosque) ↗</a>
+    <a class="kiosk-link" id="kiosk-link" href="/kiosk" target="_blank" rel="noopener">Ouvrir le mode TV (kiosque) ↗</a>
     <h4 class="drawer-sub">Raccourcis</h4>
     <div class="shortcut-help">
       <div><span>Applications</span><kbd>g puis a</kbd></div>
