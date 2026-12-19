@@ -74,6 +74,21 @@
           <button type="button" data-view="list" title="Liste dense">☰</button>
         </div>
       </div>
+      <div class="filters-row" id="filters-row">
+        <select id="filter-status" aria-label="Filtrer par etat">
+          <option value="all">Tous les etats</option>
+          <option value="up">En ligne</option>
+          <option value="down">En panne</option>
+          <option value="unstable">Instables</option>
+        </select>
+        <select id="filter-group" aria-label="Filtrer par categorie">
+          <option value="all">Toutes les categories</option>
+        </select>
+        <select id="filter-tag" aria-label="Filtrer par tag">
+          <option value="all">Tous les tags</option>
+        </select>
+        <button class="act" id="filter-reset" type="button">Effacer</button>
+      </div>
       <div id="apps-groups"></div>
       <div class="compact-list" id="apps-list" hidden></div>
     </section>
@@ -84,6 +99,16 @@
         <span class="view-sub" id="incidents-sub"></span>
       </div>
       <div class="incident-list" id="incidents-list"></div>
+    </section>
+
+    <section class="view" id="view-report" hidden>
+      <div class="view-head">
+        <h2>Rapport de disponibilite</h2>
+        <span class="view-sub" id="report-sub"></span>
+        <input type="month" id="report-month" class="month-input">
+        <button class="act primary" id="report-csv" type="button">Exporter en CSV</button>
+      </div>
+      <div class="report-list" id="report-list"></div>
     </section>
 
     <section class="view" id="view-manage" hidden>
@@ -278,6 +303,12 @@
       <label class="field"><span>Cible de la sonde</span><input id="f-target" type="text" placeholder="https://nextcloud.lan"></label>
       <label class="field"><span>Intervalle (secondes)</span><input id="f-interval" type="number" value="60" min="5"></label>
       <label class="field"><span>URL de version</span><input id="f-version-url" type="text" placeholder="http://.../api/status"></label>
+      <label class="field check-field"><span>Notifications</span>
+        <select id="f-notify">
+          <option value="true">Notifier les changements d'etat</option>
+          <option value="false">Ne pas notifier</option>
+        </select>
+      </label>
     </div>
     <div class="form-actions">
       <button class="btn" id="form-cancel" type="button">Annuler</button>
