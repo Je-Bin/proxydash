@@ -14,6 +14,7 @@ mod util;
 mod version;
 mod web;
 
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -135,9 +136,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     tracing::info!("serveur MCP disponible sur POST /mcp");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // La fermeture propre ne doit jamais bloquer : une connexion encore
+    // ouverte ferait attendre le serveur indefiniment, et un service
+    // systemd ou Docker se retrouverait a tue dans l'urgence.
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, app)
+        .with_graceful_shutdown(async move { let _ = stop_rx.await; })
+        .into_future();
+    tokio::pin!(server);
+    tokio::select! {
+        result = &mut server => {
+            result?;
+        }
+        _ = shutdown_signal() => {
+            let _ = stop_tx.send(());
+            let waited = tokio::time::timeout(std::time::Duration::from_secs(8), &mut server).await;
+            if waited.is_err() {
+                tracing::warn!("arret force : des connexions etaient encore ouvertes");
+            }
+        }
+    }
     Ok(())
 }
 

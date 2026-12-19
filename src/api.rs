@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -47,6 +47,12 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .merge(web::routes().layer(tower_http::compression::CompressionLayer::new()))
         .merge(api)
+        // Point de controle unique : toute requete qui modifie l'etat
+        // passe par le jeton, avant meme d'atteindre le gestionnaire.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_write_token,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_basic_auth,
@@ -668,21 +674,19 @@ async fn proxmox_test(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<ProxmoxRequest>,
-) -> Json<Value> {
-    if let Err(failure) = authorize(&state, &headers).await {
-        return Json(json!({ "ok": false, "error": failure.to_string() }));
-    }
+) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let credentials = payload.credentials();
     if !credentials.is_complete() {
-        return Json(json!({
+        return Ok(Json(json!({
             "ok": false,
             "error": "Renseignez l'endpoint puis le jeton, ou l'identifiant et le mot de passe.",
-        }));
+        })));
     }
 
     let client = match ProxmoxClient::with_credentials(&credentials) {
         Ok(client) => client,
-        Err(failure) => return Json(json!({ "ok": false, "error": failure.to_string() })),
+        Err(failure) => return Ok(Json(json!({ "ok": false, "error": failure.to_string() }))),
     };
 
     match client.verify().await {
@@ -696,13 +700,13 @@ async fn proxmox_test(
                 .get("nodes")
                 .and_then(|value| value.as_u64())
                 .unwrap_or(0);
-            Json(json!({
+            Ok(Json(json!({
                 "ok": true,
                 "error": Value::Null,
                 "cluster": { "name": name, "nodes": nodes },
-            }))
+            })))
         }
-        Err(failure) => Json(json!({ "ok": false, "error": failure.to_string() })),
+        Err(failure) => Ok(Json(json!({ "ok": false, "error": failure.to_string() }))),
     }
 }
 
@@ -711,25 +715,23 @@ async fn proxmox_connect(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<ProxmoxRequest>,
-) -> Json<Value> {
-    if let Err(failure) = authorize(&state, &headers).await {
-        return Json(json!({ "ok": false, "error": failure.to_string() }));
-    }
+) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let credentials = payload.credentials();
     if !credentials.is_complete() {
-        return Json(json!({
+        return Ok(Json(json!({
             "ok": false,
             "error": "Renseignez l'endpoint puis le jeton, ou l'identifiant et le mot de passe.",
-        }));
+        })));
     }
 
     let client = match ProxmoxClient::with_credentials(&credentials) {
         Ok(client) => client,
-        Err(failure) => return Json(json!({ "ok": false, "error": failure.to_string() })),
+        Err(failure) => return Ok(Json(json!({ "ok": false, "error": failure.to_string() }))),
     };
 
     if let Err(failure) = client.verify().await {
-        return Json(json!({ "ok": false, "error": failure.to_string() }));
+        return Ok(Json(json!({ "ok": false, "error": failure.to_string() })));
     }
 
     // Ecriture dans le fichier de configuration, pour survivre au redemarrage.
@@ -761,11 +763,11 @@ async fn proxmox_connect(
     state.set_backend(crate::proxmox::Backend::Live(client));
     state.set_proxmox_error(None);
 
-    Json(json!({
+    Ok(Json(json!({
         "ok": true,
         "error": Value::Null,
         "persisted": persisted,
-    }))
+    })))
 }
 
 /// Grille de disponibilite d'un service, calculee par le serveur.
@@ -945,7 +947,16 @@ pub(crate) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(
         }
     };
 
-    let provided = headers
+    if token_matches(Some(expected.as_str()), headers) {
+        Ok(())
+    } else {
+        Err(AppError::Unauthorized)
+    }
+}
+
+/// Jeton transmis par l'appelant : en-tete dedie ou Bearer.
+fn provided_token(headers: &HeaderMap) -> Option<String> {
+    headers
         .get("x-api-token")
         .and_then(|value| value.to_str().ok())
         .map(str::to_string)
@@ -955,11 +966,94 @@ pub(crate) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.strip_prefix("Bearer "))
                 .map(str::to_string)
-        });
+        })
+}
 
-    match provided {
-        Some(value) if value == expected => Ok(()),
-        _ => Err(AppError::Unauthorized),
+/// Le jeton attendu est accepte s'il est present et identique.
+/// Sans jeton configure, tout le monde passe : c'est le mode ouvert
+/// par defaut, signale au demarrage.
+fn token_matches(expected: Option<&str>, headers: &HeaderMap) -> bool {
+    match expected {
+        Some(expected) if !expected.is_empty() => provided_token(headers)
+            .map(|value| value == expected)
+            .unwrap_or(false),
+        _ => true,
+    }
+}
+
+/// Point de controle unique : toute requete qui modifie l'etat passe
+/// par le jeton, avant meme d'atteindre le gestionnaire. Une nouvelle
+/// route d'ecriture ne peut donc pas oublier la protection.
+async fn require_write_token(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    if !is_write(request.method()) {
+        return Ok(next.run(request).await);
+    }
+    let headers = request.headers().clone();
+    authorize(&state, &headers).await?;
+    Ok(next.run(request).await)
+}
+
+/// Une requete est une ecriture si elle n'est ni lecture ni preflight.
+fn is_write(method: &Method) -> bool {
+    !matches!(method, &Method::GET | &Method::HEAD | &Method::OPTIONS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderName, HeaderValue};
+
+    fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn sans_jeton_configure_tout_est_autorise() {
+        assert!(token_matches(None, &HeaderMap::new()));
+        assert!(token_matches(Some(""), &HeaderMap::new()));
+    }
+
+    #[test]
+    fn le_jeton_correct_est_accepte() {
+        let headers = headers_with(&[("x-api-token", "bon-jeton")]);
+        assert!(token_matches(Some("bon-jeton"), &headers));
+    }
+
+    #[test]
+    fn le_jeton_bearer_est_accepte() {
+        let headers = headers_with(&[("authorization", "Bearer bon-jeton")]);
+        assert!(token_matches(Some("bon-jeton"), &headers));
+    }
+
+    #[test]
+    fn un_mauvais_jeton_est_refuse() {
+        let wrong = headers_with(&[("x-api-token", "mauvais")]);
+        assert!(!token_matches(Some("bon-jeton"), &wrong));
+        assert!(!token_matches(Some("bon-jeton"), &HeaderMap::new()));
+        let bearer = headers_with(&[("authorization", "Bearer mauvais")]);
+        assert!(!token_matches(Some("bon-jeton"), &bearer));
+    }
+
+    #[test]
+    fn seules_les_ecritures_sont_verrouillees() {
+        assert!(!is_write(&Method::GET));
+        assert!(!is_write(&Method::HEAD));
+        assert!(!is_write(&Method::OPTIONS));
+        assert!(is_write(&Method::POST));
+        assert!(is_write(&Method::PUT));
+        assert!(is_write(&Method::DELETE));
+        assert!(is_write(&Method::PATCH));
     }
 }
 
@@ -967,8 +1061,15 @@ async fn events_stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let receiver = state.events.subscribe();
-    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
+    // Une connexion SSE reste ouverte longtemps. On lui donne une duree de
+    // vie maximale : le navigateur se reconnecte seul, et surtout l'arret
+    // du serveur n'attend pas une connexion qui ne se termine jamais.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+    let stream = futures_util::stream::unfold(receiver, move |mut receiver| async move {
         loop {
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
             match receiver.recv().await {
                 Ok(payload) => {
                     let event = Event::default()
