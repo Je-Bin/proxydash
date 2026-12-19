@@ -49,6 +49,11 @@ Proxmox, il se lance, ca suffit.
   chaque changement d'etat.
 - **Mode TV (kiosque).** `/kiosk` affiche une grande grille plein ecran, ideale pour un
   ecran de salon.
+- **Fait pour le mobile.** Navigation en bandeau defilant, barre compacte, cibles
+  tactiles de 42 px, liste dense et tiroirs en pleine largeur.
+- **Filtres multi-criteres.** Etat, categorie et tag se combinent avec la recherche.
+- **Rapport de disponibilite.** Disponibilite, nombre d'incidents et temps d'indisponibilite
+  par service sur le mois, exportable en CSV.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
 - **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
@@ -223,10 +228,13 @@ enabled = true
 url = "http://ntfy.lan/proxydash"
 template = "ntfy"      # ntfy | slack | discord | gotify | default
 header = "Authorization: Bearer xxx"   # optionnel
+quiet_hours = "22:00-07:00"           # optionnel, les pannes restent notifiees
 ~~~
 
 Le corps de la requete est construit selon le format choisi, et l'envoi part a chaque
-bascule d'etat d'un service (hors ligne / de retour en ligne).
+bascule d'etat d'un service (hors ligne / de retour en ligne). Chaque application peut
+ete exemptee individuellement (`notify = false` dans sa section, ou l'option dans le
+formulaire de gestion).
 
 ## Gérer les applications
 
