@@ -2,6 +2,60 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.0 - 19 decembre 2026
+
+Premiere version stable de Proxydash. Le tableau de bord est complet, les
+donnees ne sont plus perdues, et le service s'arrete quand on le lui demande.
+
+### Tableau de bord
+
+- Une tuile par application auto-hebergee : icone, etat, version, latence,
+  disponibilite, widgets, incidents, et redemarrage depuis la tuile.
+- Volet gauche sans barre de defilement visible, defilement vertical seul,
+  pastilles d'etat et compteurs alignes en colonnes.
+- Les favoris passent au-dessus de la gestion des applications.
+- Recherche, filtres par etat, categorie et tag, palette de commandes,
+  glisser-deposer pour remettre les tuiles dans l'ordre voulu.
+- Vues : applications, Proxmox, incidents, rapport, gestion, page de statut
+  privee et mode TV (kiosque).
+- Theme clair ou sombre automatique, accents, densite, contraste eleve,
+  et une interface pensee pour le mobile.
+
+### Supervision
+
+- Sondes HTTP, TCP, DNS et ICMP, avec historique, taux de disponibilite et
+  grille de disponibilite par service.
+- Version de chaque application detectee seule quand elle l'expose, avec la
+  pastille de mise a jour quand une version plus recente est publiee.
+- Incidents horodates et durables, heatmap sur 7 jours et sur 24 heures.
+- Rapport mensuel de disponibilite, exportable en CSV.
+- Alertes webhook (ntfy, Slack, Discord, Gotify), resume matinal et plage
+  de silence qui laisse passer les pannes.
+- Vue Proxmox VE : noeuds, machines, conteneurs, demarrage et arret en un
+  clic. Le tableau de bord reste complet meme sans cluster configure.
+
+### Pilotage par une IA
+
+- Serveur MCP integre sur POST /mcp : 13 outils et une ressource par
+  application. Une IA peut inventorier, ajouter, modifier, supprimer et
+  reordonner les applications, lire les incidents et la disponibilite, et
+  piloter le cluster Proxmox.
+
+### Securite et fiabilite
+
+- Toutes les ecritures passent par un point de controle unique : sans jeton
+  valide, elles sont refusees avec un code HTTP 401.
+- Les secrets ne quittent jamais le serveur : la liste des applications est
+  expurgee de ses mots de passe, jetons et cles d'API.
+- Les certificats TLS sont verifies par defaut,VerifyTls au cas par cas.
+- Le fichier de configuration est ecrit de facon atomique et seriee, ses
+  commentaires sont conserves, et il reste propre apres chaque
+  modification.
+- Le service s'arrete proprement, et sa fermeture est bornee a huit
+  secondes : une connexion de flux ouverte ne peut plus le bloquer.
+- Les applications hors ligne ne sont plus comptees comme des pannes, et le
+  rapport mensuel ne melange plus les incidents des autres mois.
+
 ## 0.8.1 - 19 decembre 2026
 
 ### Corrections

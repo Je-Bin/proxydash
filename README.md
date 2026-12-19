@@ -2,6 +2,8 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
+Version **1.0.0**, stable.
+
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
 l'executable, il n'y a ni Node.js, ni base de donnees, ni CDN a l'execution. Sur un LXC de votre
@@ -79,12 +81,16 @@ Proxmox, il se lance, ca suffit.
 ### Binaire
 
 ~~~bash
-curl -L -o proxydash https://github.com/Je-Bin/proxydash/releases/latest/download/proxydash-linux-amd64
+curl -L -o proxydash https://github.com/Je-Bin/proxydash/releases/latest/download/proxydash-x86_64-unknown-linux-musl
 chmod +x proxydash
 cp config.example.toml proxydash.toml
 $EDITOR proxydash.toml
 ./proxydash --config proxydash.toml
 ~~~
+
+Sur Raspberry Pi ou sur une autre architecture arm64, prenez
+`proxydash-aarch64-unknown-linux-musl`. Les sommes de controle des binaires
+sont publiees dans `SHA256SUMS`, a cote des binaires.
 
 Le tableau de bord est disponible sur `http://localhost:8080`.
 
@@ -491,16 +497,25 @@ fonctionne aussi).
 
 ## Publication automatique des binaires
 
-Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les binaires
-Linux (amd64, arm64, musl) et publie une release a chaque tag `v*`.
+Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les
+binaires Linux (`aarch64`, `x86_64`, musl et gnu), calcule leurs sommes de
+controle, et publie une release a chaque tag `v*` ou branche `v*`. Les notes de
+version sont pretes dans `ci/notes/<version>.md`.
 
 Le workflow doit se trouver dans `.github/workflows/` pour que GitHub l'execute. Si votre
 compte ou votre application GitHub ne dispose pas de la permission d'ecrire dans ce
 dossier, le script `ci/publier.sh` fait tout a la place : il installe le workflow,
-pousse le code, puis declenche la construction des binaires.
+pousse le code, declenche la construction des binaires, et met a jour la fiche du
+depot (description, topics, page d'accueil).
 
 ~~~bash
-ci/publier.sh v0.8.1
+ci/publier.sh v1.0.0
+~~~
+
+Avec un jeton GitHub personnel, aucune clone n'est necessaire :
+
+~~~bash
+GITHUB_TOKEN=ghp_xxx ci/publier.sh v1.0.0
 ~~~
 
 Il equivaut a :
@@ -509,7 +524,7 @@ Il equivaut a :
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
 git add .github/workflows/release.yml && git commit -m "ci: release workflow"
 git push origin main
-git push origin HEAD:v0.8.1
+git push origin HEAD:v1.0.0
 ~~~
 
 Le workflow se declenche sur un tag `v*` comme sur une branche `v*` : dans le second
