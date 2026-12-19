@@ -1,6 +1,6 @@
 # Proxydash
 
-**Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 2,8 Mo.**
+**Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -10,7 +10,7 @@ Proxmox, il se lance, ca suffit.
 | | Dashy | Proxydash |
 |---|---|---|
 | Runtime | Node.js + Vue | Binaire statique Rust |
-| Poids | ~120 Mo d'image, ~80 Mo de RAM | 2,9 Mo de binaire, ~3 Mo de RAM |
+| Poids | ~120 Mo d'image, ~80 Mo de RAM | 3,4 Mo de binaire, ~10 Mio de RAM |
 | Dependances reseau | CDN possibles | 100 % hors ligne |
 | Widgets "live" | CORS a regler | Requetes faites par le serveur, aucun CORS |
 | Surveillance | plugins | HTTP / TCP / DNS natifs, alertes, SSE |
@@ -69,8 +69,8 @@ Proxmox, il se lance, ca suffit.
 - **Latence ICMP.** Une sonde `check = "icmp"` mesure le temps de reponse reseau, ce qui
   distingue une panne reseau d'une panne applicative.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
-- **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
-  pour Dashy.
+- **Compte minuscule.** 3,4 Mo de binaire et ~10 Mio de RAM resident avec 28 applications
+  supervisées, contre ~120 Mo d'image et ~80 Mo de RAM pour Dashy.
 - **Interface 100 % locale.** Aucun appel vers internet, aucune police distante, aucun script
   tiers. Fonctionne hors ligne, sur un vieux NAS, dans un LXC sans privileges.
 
@@ -379,6 +379,9 @@ passe d'application, cles d'API, jetons Home Assistant.
   `verify_tls = false` dans son bloc.
 - Le tableau de bord n'ecrit jamais dans le fichier de configuration sans
   le verrou : deux modifications simultanees ne s'ecrasent pas.
+- L'arret du service est propre et borne : une connexion de flux SSE ouverte
+  ne peut pas empecher le processus de s'arreter, et la fermeture ne depasse
+  jamais huit secondes.
 
 Sans `api_token` ni `basic_auth`, toute personne du reseau local peut
 lire le tableau de bord et modifier la configuration. Activez au moins
@@ -442,12 +445,30 @@ machine. Ne l'utilisez que sur demande explicite.
 |---|---|
 | `GET /api/overview` | tout le tableau de bord en une requete |
 | `GET /api/services` | services, etat, latence et widgets |
+| `GET /api/incidents` | incidents de disponibilite, du plus recent au plus ancien |
+| `GET /api/report` | rapport de disponibilite du mois |
+| `GET /api/report.csv` | le meme rapport, en CSV |
+| `GET /api/services/{nom}/heatmap` | grille de disponibilite, en heures |
+| `GET /api/config` | configuration complete de la machine |
+| `GET /api/config/services` | applications declarees, sans leurs secrets |
+| `POST /api/config/services` | ajoute une application |
+| `PUT /api/config/services/{nom}` | modifie une application |
+| `DELETE /api/config/services/{nom}` | supprime une application |
+| `POST /api/config/services/order` | fixe l'ordre d'affichage |
 | `GET /api/icon?url=...` | favicon d'une application, recupere et mis en cache |
 | `GET /api/nodes` | noeuds Proxmox |
 | `GET /api/guests` | VM et conteneurs |
 | `GET /api/events` | flux SSE (services, taches, etats) |
 | `POST /api/guests/{kind}/{vmid}/{action}` | demarrer / stopper / redemarrer |
+| `POST /api/proxmox/test` | verifie des identifiants sans rien enregistrer |
+| `POST /api/proxmox/connect` | enregistre la connexion au cluster |
 | `POST /mcp` | serveur MCP : pilotage par une IA |
+
+Les lectures sont libres. Toute requete qui modifie l'etat passe par un point
+de controle unique : elle est refusee avec un code **401** et le corps
+`{"error": "unauthorized"}` quand le jeton est absent ou faux. Le jeton
+attendu se place dans l'en-tete `X-Api-Token` (un `Authorization: Bearer ...`
+fonctionne aussi).
 
 ## Publication automatique des binaires
 
@@ -460,7 +481,7 @@ dossier, le script `ci/publier.sh` fait tout a la place : il installe le workflo
 pousse le code, puis declenche la construction des binaires.
 
 ~~~bash
-ci/publier.sh v0.8.0
+ci/publier.sh v0.8.1
 ~~~
 
 Il equivaut a :
@@ -469,7 +490,7 @@ Il equivaut a :
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
 git add .github/workflows/release.yml && git commit -m "ci: release workflow"
 git push origin main
-git push origin HEAD:v0.8.0
+git push origin HEAD:v0.8.1
 ~~~
 
 Le workflow se declenche sur un tag `v*` comme sur une branche `v*` : dans le second

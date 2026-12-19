@@ -1,47 +1,175 @@
 #!/bin/sh
 # Publie une version de Proxydash.
 #
-# Le workflow GitHub Actions doit se trouver dans .github/workflows/ pour
-# que GitHub l'execute. Ce script l'y installe, pousse le code, puis
-# declenche la construction des binaires en poussant une branche vX.Y.Z :
-# le workflow y cree la release et le tag correspondant.
+# Le script installe le workflow de publication dans .github/workflows/,
+# pousse le code sur main, puis declenche la construction des binaires en
+# poussant une branche vX.Y.Z : le workflow y cree le tag et la release.
 #
-# Usage : ci/publier.sh [v0.8.0]
+# Deux facons de l'executer.
+#
+# 1. Avec git. Le depot doit avoir un remote et des identifiants qui
+#    permettent de pousser (cle SSH ou jeton configure dans git) :
+#
+#        ci/publier.sh v0.8.1
+#
+# 2. Avec un jeton GitHub personnel. L'API est alors utilisee pour
+#    installer le workflow, pousser la branche et mettre a jour la fiche du
+#    depot (description, topics, page d'accueil) :
+#
+#        GITHUB_TOKEN=ghp_xxx ci/publier.sh v0.8.1
+#
+#    Le jeton a besoin de la portee "workflow" et de "administration:write"
+#    sur le depot (ou de "repo" en mode classique). Dans ce mode, le code
+#    doit deja etre pousse sur main.
+#
+# Usage : ci/publier.sh [v0.8.1]
 
 set -e
 
-VERSION="${1:-v0.8.0}"
+if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+    sed -n '2,32p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'
+    exit 0
+fi
+
+VERSION="${1:-v0.8.1}"
+PROPRIETAIRE="${GITHUB_OWNER:-Je-Bin}"
+DEPOT="${GITHUB_REPO:-proxydash}"
 RACINE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$RACINE"
 
-if [ ! -d .git ]; then
-    echo "Ce repertoire n'est pas un depot git." >&2
+JETON="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+
+DESCRIPTION="Tableau de bord de supervision pour services auto-heberges et Proxmox VE, ecrit en Rust : un binaire, un fichier TOML, serveur MCP integre."
+TOPICS="dashboard,proxmox,pve,self-hosted,monitoring,rust,dashy-alternative,home-lab,mcp"
+PAGE_ACCUEIL="https://github.com/$PROPRIETAIRE/$DEPOT#readme"
+
+die() {
+    echo "ERREUR : $*" >&2
     exit 1
-fi
+}
 
-if ! command -v git >/dev/null 2>&1; then
-    echo "git est necessaire." >&2
-    exit 1
-fi
+avoir() {
+    command -v "$1" >/dev/null 2>&1 || die "$1 est necessaire."
+}
 
-echo "== installation du workflow de publication"
-mkdir -p .github/workflows
-cp ci/release.yml .github/workflows/release.yml
+api() {
+    methode="$1"
+    chemin="$2"
+    corps="${3:-}"
+    if [ -n "$corps" ]; then
+        curl -fsS -X "$methode" "https://api.github.com$chemin" \
+            -H "Authorization: Bearer $JETON" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/json" \
+            --data "$corps"
+    else
+        curl -fsS -X "$methode" "https://api.github.com$chemin" \
+            -H "Authorization: Bearer $JETON" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28"
+    fi
+}
 
-if git diff --quiet -- .github/workflows/release.yml 2>/dev/null; then
-    echo "   deja en place"
+# ---------------------------------------------------------------------------
+# Mode API : jeton GitHub fourni
+# ---------------------------------------------------------------------------
+
+mode_api() {
+    avoir curl
+    avoir python3
+
+    echo "== installation du workflow de publication par l'API"
+    mkdir -p .github/workflows
+    cp ci/release.yml .github/workflows/release.yml
+
+    python3 - "$RACINE/.github/workflows/release.yml" > /tmp/proxydash-workflow.json <<'PY'
+import base64, json, sys
+contenu = base64.b64encode(open(sys.argv[1], "rb").read()).decode()
+print(json.dumps({
+    "message": "ci: workflow de publication",
+    "content": contenu,
+    "branch": "main",
+}))
+PY
+    api POST "/repos/$PROPRIETAIRE/$DEPOT/contents/.github/workflows/release.yml" \
+        "$(cat /tmp/proxydash-workflow.json)" > /dev/null
+    echo "   .github/workflows/release.yml est en place"
+
+    echo "== mise a jour de la fiche du depot"
+    python3 - "$DESCRIPTION" "$TOPICS" "$PAGE_ACCUEIL" > /tmp/proxydash-fiche.json <<'PY'
+import json, sys
+description, topics, accueil = sys.argv[1], sys.argv[2], sys.argv[3]
+print(json.dumps({
+    "description": description,
+    "topics": [t.strip() for t in topics.split(",") if t.strip()],
+    "homepage": accueil,
+}))
+PY
+    api PATCH "/repos/$PROPRIETAIRE/$DEPOT" "$(cat /tmp/proxydash-fiche.json)" > /dev/null
+    echo "   description, topics et page d'accueil mis a jour"
+
+    echo "== preparation de la branche $VERSION"
+    sha=$(api GET "/repos/$PROPRIETAIRE/$DEPOT/git/ref/heads/main" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
+    api DELETE "/repos/$PROPRIETAIRE/$DEPOT/git/refs/heads/$VERSION" > /dev/null 2>&1 || true
+    api POST "/repos/$PROPRIETAIRE/$DEPOT/git/refs" \
+        "{\"ref\":\"refs/heads/$VERSION\",\"sha\":\"$sha\"}" > /dev/null
+    echo "   branche $VERSION poussee sur le commit $sha"
+}
+
+# ---------------------------------------------------------------------------
+# Mode git : push classique
+# ---------------------------------------------------------------------------
+
+mode_git() {
+    avoir git
+
+    echo "== installation du workflow de publication"
+    mkdir -p .github/workflows
+    cp ci/release.yml .github/workflows/release.yml
+
+    if git diff --quiet -- .github/workflows/release.yml 2>/dev/null; then
+        echo "   deja en place"
+    else
+        git add .github/workflows/release.yml
+        git commit -m "ci: workflow de publication"
+    fi
+
+    echo "== poussee du code"
+    git push origin main
+
+    echo "== declenchement de la construction pour $VERSION"
+    git push origin --delete "$VERSION" 2>/dev/null || true
+    git push origin "HEAD:$VERSION"
+
+    echo
+    echo "== mise a jour de la fiche du depot"
+    if [ -n "$JETON" ]; then
+        python3 - "$DESCRIPTION" "$TOPICS" "$PAGE_ACCUEIL" > /tmp/proxydash-fiche.json <<'PY'
+import json, sys
+description, topics, accueil = sys.argv[1], sys.argv[2], sys.argv[3]
+print(json.dumps({
+    "description": description,
+    "topics": [t.strip() for t in topics.split(",") if t.strip()],
+    "homepage": accueil,
+}))
+PY
+        api PATCH "/repos/$PROPRIETAIRE/$DEPOT" "$(cat /tmp/proxydash-fiche.json)" > /dev/null
+        echo "   description, topics et page d'accueil mis a jour"
+    else
+        echo "   ignored (aucun jeton fourni)"
+    fi
+}
+
+echo "== publication de Proxydash $VERSION"
+if [ -n "$JETON" ]; then
+    mode_api
 else
-    git add .github/workflows/release.yml
-    git commit -m "ci: workflow de publication"
+    mode_git
 fi
-
-echo "== poussee du code"
-git push origin main
-
-echo "== declenchement de la construction pour $VERSION"
-git push origin --delete "$VERSION" 2>/dev/null || true
-git push origin "HEAD:$VERSION"
 
 echo
-echo "La version $VERSION est en cours de construction."
-echo "Les binaires apparaitront dans l'onglet Releases du depot."
+echo "La construction des binaires est lancee."
+echo "Releases : https://github.com/$PROPRIETAIRE/$DEPOT/releases"
+echo "Journal  : https://github.com/$PROPRIETAIRE/$DEPOT/actions"

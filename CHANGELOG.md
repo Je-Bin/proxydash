@@ -2,6 +2,30 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 0.8.1 - 19 decembre 2026
+
+### Corrections
+
+- Toute requete qui modifie l'etat passe desormais par un point de controle
+  unique : elle est refusee avec un code HTTP **401** quand le jeton est
+  absent ou faux. La connexion au cluster Proxmox repondait 200 avec un
+  message d'erreur dans le corps, ce qui la rendait indiscernable d'un
+  succes pour le navigateur et pour les scripts.
+- Le refus est decide avant l'analyse du corps de la requete : le code
+  renvoyé ne depend plus de la forme du JSON envoye.
+- Le tableau de bord s'arrete enfin quand on lui demande de s'arreter. Une
+  connexion de flux SSE ouverte bloquait la fermeture propre : sous systemd
+  ou Docker, l'arret se terminait par un signal de destruction.
+- La fermeture est bornee a huit secondes, et le flux SSE se referme de
+  lui-meme au bout de dix minutes.
+
+### Documentation
+
+- Chiffres de taille et de memoire du README remis a jour d'apres les
+  mesures reelles : 3,4 Mo de binaire, environ 10 Mio de RAM en service
+  avec 28 applications supervisees.
+- Reference de l'API HTTP complete, avec la regle du 401.
+
 ## 0.8.0 - 19 decembre 2026
 
 ### Ajouts
