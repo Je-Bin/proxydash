@@ -33,6 +33,7 @@ port = 8080
 # url = "http://ntfy.lan/proxydash"
 # template = "ntfy"          # ntfy | slack | discord | gotify | default
 # header = "Authorization: Bearer xxx"
+# quiet_hours = "22:00-07:00"
 
 [dashboard]
 title = "Proxydash"
@@ -52,6 +53,7 @@ favicons = true
 #   interval_seconds : frequence de la sonde
 #   expect_status : code HTTP attendu (200 par defaut)
 #   auth          : identifiants basic auth "utilisateur:motdepasse"
+#   notify        : false pour ne pas notifier les changements de cet etat
 #   version_url   : URL exposant la version de l'application
 #   version_path  : chemin du champ version dans le JSON (auto si absent)
 #   version_header: en-tete pour lire la version ("X-Api-Key: ...")
