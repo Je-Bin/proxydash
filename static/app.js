@@ -39,7 +39,16 @@
     palette: { items: [], index: 0 },
     refreshTimer: null,
     pollTimer: null,
+    drawerToken: 0,
+    lastFocus: null,
+    offline: false,
   };
+
+  /* Derniers HTML rendus : on n'ecrit dans le DOM que si le contenu change,
+     sinon chaque rafraichissement periodique reconstruit tout le page. */
+  let lastNavHtml = '';
+  let lastGridHtml = '';
+  let lastListHtml = '';
 
   /* ---------------- helpers ---------------- */
 
@@ -48,7 +57,46 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  /* Une URL venue du serveur n'est acceptee que si son schema est http(s) :
+     bloque javascript:, data:, vbscript: qui s'executeraient dans la page. */
+  const safeUrl = (value) => {
+    const raw = String(value === null || value === undefined ? '' : value).trim();
+    if (!raw) return '';
+    try {
+      const url = new URL(raw, window.location.origin);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+      return url.href;
+    } catch (err) {
+      return '';
+    }
+  };
+
+  const isHttpUrl = (value) => /^https?:\/\//i.test(String(value || '').trim());
+
+  /* Une couleur de categorie est injectee dans un style : on n'accepte
+     qu'un jeu de caracteres CSS inoffensif. */
+  const safeColor = (value) => {
+    const raw = String(value === null || value === undefined ? '' : value).trim();
+    return /^[#a-z0-9(),.%\s-]+$/i.test(raw) ? raw : '';
+  };
+
+  /* Nombre fourni par le serveur : evite les .toFixed() qui cassent
+     quand la valeur est absente, nulle ou textuelle. */
+  const toNumber = (value, fallback) => {
+    if (value === null || value === undefined || value === '') return fallback;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : fallback;
+  };
+
+  /* Une saisie en cours ne doit jamais declencher un raccourci global. */
+  const isTypingTarget = (node) => {
+    if (!node) return false;
+    const tag = node.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || node.isContentEditable === true;
+  };
 
   const fmtBytes = (bytes) => {
     const value = Number(bytes);
@@ -152,24 +200,34 @@
     } catch (err) {
       stored = {};
     }
-    state.settings = Object.assign(state.settings, stored);
+    if (!stored || typeof stored !== 'object') stored = {};
+    /* Seules des valeurs connues sont conservees : une preference corrompue
+       ne doit pas casser le tableau de bord (refresh non numerique, etc.). */
+    const themes = ['dark', 'light', 'auto'];
+    const densities = ['compact', 'comfortable'];
+    const contrasts = ['normal', 'high'];
+    state.settings.theme = themes.indexOf(stored.theme) === -1 ? 'dark' : stored.theme;
+    state.settings.accent = ACCENTS[stored.accent] ? stored.accent : 'indigo';
+    state.settings.density = densities.indexOf(stored.density) === -1 ? 'comfortable' : stored.density;
+    state.settings.contrast = contrasts.indexOf(stored.contrast) === -1 ? 'normal' : stored.contrast;
+    state.settings.notifications = stored.notifications === true;
+    const refresh = toNumber(stored.refresh, 0);
+    state.settings.refresh = [5, 10, 30, 60].indexOf(refresh) === -1 ? 0 : refresh;
     try {
-      state.favorites = JSON.parse(localStorage.getItem(FAV_KEY) || '[]') || [];
+      const favorites = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+      state.favorites = Array.isArray(favorites) ? favorites : [];
     } catch (err) {
       state.favorites = [];
     }
     try {
-      state.tileOrder = JSON.parse(localStorage.getItem(TILE_ORDER_KEY) || '[]') || [];
+      const order = JSON.parse(localStorage.getItem(TILE_ORDER_KEY) || '[]');
+      state.tileOrder = Array.isArray(order) ? order : [];
     } catch (err) {
       state.tileOrder = [];
     }
     try {
-      state.viewMode = localStorage.getItem('proxydash.viewmode') || 'grid';
-    } catch (err) {
-      state.viewMode = 'grid';
-    }
-    try {
-      state.viewMode = localStorage.getItem('proxydash.viewmode') || 'grid';
+      const mode = localStorage.getItem('proxydash.viewmode');
+      state.viewMode = mode === 'list' ? 'list' : 'grid';
     } catch (err) {
       state.viewMode = 'grid';
     }
@@ -277,13 +335,16 @@
     const active =
       (state.view === 'proxmox' && id === 'proxmox') ||
       (state.view === 'apps' && id === state.group);
+    /* data-nav et count proviennent du serveur : ils doivent etre echappes. */
+    const badge = count === undefined || count === null ? '' : escapeHtml(String(count));
+    const dot = health ? '<span class="dot ' + escapeHtml(health) + '"></span>' : '';
     return (
-      '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + id + '"' +
-      (color ? ' style="--cat:' + escapeHtml(color) + '"' : '') + '>' +
-      '<span class="ico">' + icon + '</span>' +
+      '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + escapeHtml(String(id)) + '"' +
+      (color ? ' style="--cat:' + safeColor(color) + '"' : '') + '>' +
+      '<span class="ico">' + escapeHtml(icon) + '</span>' +
       '<span>' + escapeHtml(label) + '</span>' +
-      (health ? '<span class="dot ' + health + '"></span>' : '') +
-      '<span class="count">' + (count === undefined ? '' : count) + '</span></button>'
+      '<span class="dot-col">' + dot + '</span>' +
+      '<span class="count">' + badge + '</span></button>'
     );
   }
 
@@ -302,11 +363,11 @@
       navItem('incidents', '⚑', 'Incidents', (state.incidents || []).length, openIncidents ? 'ko' : 'ok'),
     );
     items.push(navItem('report', '📈', 'Rapport de disponibilite', services.length));
-    if (state.configWritable) {
-      items.push(navItem('manage', '⚙', 'Gerer les applications', services.length));
-    }
     items.push(navItem('fav', '★', 'Favoris', state.favorites.length));
-    if (down) items.push(navItem('problems', '⚠', 'Problèmes', down, 'ko'));
+    if (state.configWritable) {
+      items.push(navItem('manage', '⚙', 'Gestion des applications', services.length));
+    }
+    if (down) items.push(navItem('problems', '⚠', 'Problemes', down, 'ko'));
     items.push('<div class="nav-sep">Categories</div>');
     groups.forEach((group) => {
       const groupDown = services.filter(
@@ -318,23 +379,26 @@
           'group:' + group.name,
           category && category.icon ? category.icon : '◆',
           group.name,
-          group.count,
+          toNumber(group.count, 0),
           groupDown ? 'ko' : 'ok',
           category ? category.color : null,
         ),
       );
     });
-    if (data.server.proxmox !== false) {
-      items.push('<div class="nav-sep">Infrastructure</div>');
-      items.push(
-        navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
-      );
+    items.push('<div class="nav-sep">Infrastructure</div>');
+    items.push(
+      navItem('proxmox', '🖥', 'Proxmox VE', (totals.online || 0) + '/' + (totals.nodes || 0)),
+    );
+    const navHtml = items.join('');
+    if (navHtml !== lastNavHtml) {
+      lastNavHtml = navHtml;
+      $('#nav').innerHTML = navHtml;
     }
-    $('#nav').innerHTML = items.join('');
 
     $('#side-services').textContent = totals.services || 0;
     $('#side-up').textContent = totals.services_up || 0;
     $('#side-pve').textContent = (totals.online || 0) + ' / ' + (totals.nodes || 0);
+    $('#side-ram').textContent = fmtBytes((data.server || {}).rss_bytes);
     $('#side-version').textContent = 'Proxydash ' + (data.server.version || '');
   }
 
@@ -353,10 +417,11 @@
     if (!guest) return '';
     const label = guest.name || guest.node || 'la machine';
     return (
-      '<button class="act reboot" data-reboot="' + guest.vmid +
-      '" data-kind="' + escapeHtml(guest.kind) +
+      '<button type="button" class="act reboot" data-reboot="' + escapeHtml(String(guest.vmid)) +
+      '" data-kind="' + escapeHtml(guest.kind || 'qemu') +
       '" data-guest="' + escapeHtml(label) +
-      '" title="Redemarrer ' + escapeHtml(label) + '">⟳</button>'
+      '" title="Redemarrer ' + escapeHtml(label) +
+      '" aria-label="Redemarrer ' + escapeHtml(label) + '">⟳</button>'
     );
   }
   function renderTile(service) {
@@ -375,15 +440,13 @@
       })
       .join('');
     const favorite = state.favorites.indexOf(service.name) !== -1;
-    const latency =
-      service.latency_ms === null || service.latency_ms === undefined ? '—' : service.latency_ms + ' ms';
-    const uptime =
-      service.uptime_pct === null || service.uptime_pct === undefined
-        ? '—'
-        : service.uptime_pct.toFixed(1) + ' %';
+    const latencyValue = toNumber(service.latency_ms, null);
+    const latency = latencyValue === null ? '—' : latencyValue + ' ms';
+    const uptimeValue = toNumber(service.uptime_pct, null);
+    const uptime = uptimeValue === null ? '—' : uptimeValue.toFixed(1) + ' %';
 
     const glyph = service.icon || '';
-    const explicit = glyph.indexOf('http') === 0;
+    const explicit = isHttpUrl(glyph);
     const fallback = isEmoji(glyph) ? glyph : monogram(service.name);
     const source = explicit
       ? glyph
@@ -407,7 +470,7 @@
           : '<span class="version ok">' + (service.ha_entities || 0) + ' objets OK</span>';
 
     return `
-      <article class="tile" draggable="true" tabindex="0" role="link" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(service.url || '')}" aria-label="${escapeHtml(service.name)}">
+      <article class="tile" draggable="true" tabindex="0" role="link" data-name="${escapeHtml(service.name)}" data-url="${escapeHtml(safeUrl(service.url))}" aria-label="${escapeHtml(service.name)}">
         <div class="tile-icon">${image}<span class="tile-glyph">${escapeHtml(fallback)}</span></div>
         <div class="tile-body">
           <div class="tile-title">
@@ -417,14 +480,14 @@
         </div>
         <div class="tile-status">
           <span class="dot ${dotClass}"></span>
-          <button class="tile-info" data-info="${escapeHtml(service.name)}" title="Details">i</button>
+          <button type="button" class="tile-info" data-info="${escapeHtml(service.name)}" title="Details" aria-label="Details de ${escapeHtml(service.name)}">i</button>
         </div>
         <div class="tile-widgets">${widgets}</div>
         <div class="tile-foot">
           <span>${latency}</span>
           <span>${uptime}</span>
           ${sparkline(service.history || [], 'tile-spark')}
-          <button class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="Ajouter aux favoris" aria-label="Ajouter aux favoris">${(favorite ? '★' : '☆')}</button>
+          <button type="button" class="fav-btn ${(favorite ? 'on' : '')}" data-fav="${escapeHtml(service.name)}" title="${favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-label="${favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${(favorite ? '★' : '☆')}</button>
           ${rebootButton(service)}
           <span class="tile-open">Ouvrir ↗</span>
         </div>
@@ -433,25 +496,41 @@
   }
 
   function syncFilterOptions(data) {
-    const groups = (data.groups || []).map((group) => group.name);
+    const groups = (data.groups || []).map((group) => group.name).filter(Boolean);
     const groupSelect = $('#filter-group');
-    if (groupSelect && groupSelect.options.length !== groups.length + 1) {
-      const current = state.filters.group;
-      groupSelect.innerHTML =
-        '<option value="all">Toutes les categories</option>' +
-        groups.map((name) => '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>').join('');
-      groupSelect.value = current;
+    if (groupSelect) {
+      /* on compare les valeurs : un simple comptage laissait des options
+         perimees quand le nombre de categories ne changeait pas. */
+      const wanted = ['all'].concat(groups);
+      const present = Array.prototype.map.call(groupSelect.options, (option) => option.value);
+      const outdated =
+        present.length !== wanted.length || present.some((value, index) => value !== wanted[index]);
+      if (outdated) {
+        const current = state.filters.group;
+        groupSelect.innerHTML =
+          '<option value="all">Toutes les categories</option>' +
+          groups.map((name) => '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>').join('');
+        state.filters.group = wanted.indexOf(current) === -1 ? 'all' : current;
+        groupSelect.value = state.filters.group;
+      }
     }
     const tags = Array.from(
       new Set((data.services || []).flatMap((service) => service.tags || [])),
-    );
+    ).filter(Boolean);
     const tagSelect = $('#filter-tag');
-    if (tagSelect && tagSelect.options.length !== tags.length + 1) {
-      const current = state.filters.tag;
-      tagSelect.innerHTML =
-        '<option value="all">Tous les tags</option>' +
-        tags.map((tag) => '<option value="' + escapeHtml(tag) + '">' + escapeHtml(tag) + '</option>').join('');
-      tagSelect.value = current;
+    if (tagSelect) {
+      const wanted = ['all'].concat(tags);
+      const present = Array.prototype.map.call(tagSelect.options, (option) => option.value);
+      const outdated =
+        present.length !== wanted.length || present.some((value, index) => value !== wanted[index]);
+      if (outdated) {
+        const current = state.filters.tag;
+        tagSelect.innerHTML =
+          '<option value="all">Tous les tags</option>' +
+          tags.map((tag) => '<option value="' + escapeHtml(tag) + '">' + escapeHtml(tag) + '</option>').join('');
+        state.filters.tag = wanted.indexOf(current) === -1 ? 'all' : current;
+        tagSelect.value = state.filters.tag;
+      }
     }
   }
 
@@ -520,23 +599,25 @@
     }
 
     const holder = $('#apps-groups');
+    let gridHtml = '';
     if (!list.length) {
-      holder.innerHTML = '<p class="empty">Aucune application ne correspond a ce filtre.</p>';
+      gridHtml = '<p class="empty">Aucune application ne correspond a ce filtre.</p>';
     } else if (state.group === 'all' || state.group === 'fav') {
       const byGroup = {};
       list.forEach((service) => {
-        if (!byGroup[service.group]) byGroup[service.group] = [];
-        byGroup[service.group].push(service);
+        const key = service.group || 'Sans categorie';
+        if (!byGroup[key]) byGroup[key] = [];
+        byGroup[key].push(service);
       });
-      holder.innerHTML = Object.keys(byGroup)
+      gridHtml = Object.keys(byGroup)
         .map(
           (group) => {
             const category = categoryFor(group);
             const icon = category && category.icon ? category.icon : '';
-            const color = category && category.color ? category.color : '';
+            const color = category && category.color ? safeColor(category.color) : '';
             return (
             '<section class="group"><div class="group-head"' +
-            (color ? ' style="--cat:' + escapeHtml(color) + '"' : '') +
+            (color ? ' style="--cat:' + color + '"' : '') +
             '><h3>' + (icon ? '<span class="cat-icon">' + escapeHtml(icon) + '</span>' : '') +
             escapeHtml(group) +
             '</h3><div class="rule"></div><span class="view-sub">' + byGroup[group].length +
@@ -547,36 +628,48 @@
         )
         .join('');
     } else {
-      holder.innerHTML = '<div class="tile-grid">' + list.map(renderTile).join('') + '</div>';
+      gridHtml = '<div class="tile-grid">' + list.map(renderTile).join('') + '</div>';
     }
 
-    $$('.tile-img').forEach((image) => {
-      image.addEventListener('load', () => {
-        image.style.display = 'block';
-        const glyph = image.parentElement.querySelector('.tile-glyph');
-        if (glyph) glyph.style.display = 'none';
+    /* Le DOM n'est reconstruit que si le contenu a reellement change :
+       sinon le focus, le scroll et un glissement en cours sont preserves. */
+    if (gridHtml !== lastGridHtml) {
+      lastGridHtml = gridHtml;
+      holder.innerHTML = gridHtml;
+      $$('.tile-img', holder).forEach((image) => {
+        image.addEventListener('load', () => {
+          image.style.display = 'block';
+          const glyph = image.parentElement.querySelector('.tile-glyph');
+          if (glyph) glyph.style.display = 'none';
+        });
+        image.addEventListener('error', () => {
+          image.style.display = 'none';
+        });
       });
-      image.addEventListener('error', () => {
-        image.style.display = 'none';
-      });
-    });
+    }
 
     if (!gridMode) {
-      $('#apps-list').innerHTML = list.length
+      const listHtml = list.length
         ? list
             .map((service) => {
               const dot =
                 service.status === 'up' ? 'ok' : service.status === 'down' ? 'ko' : 'warn';
-              const version = service.version ? 'v' + service.version : '—';
-              const update = service.update_available ? ' <span class="version update">MAJ</span>' : '';
+              const version = service.version
+                ? '<span class="version">v' + escapeHtml(service.version) + '</span>'
+                : '—';
+              const update = service.update_available
+                ? ' <span class="version update">↑ MAJ</span>'
+                : '';
+              const latencyValue = toNumber(service.latency_ms, null);
+              const uptimeValue = toNumber(service.uptime_pct, null);
               return (
                 '<div class="compact-row" data-name="' + escapeHtml(service.name) + '">' +
                 '<span class="dot ' + dot + '"></span>' +
                 '<span class="name">' + escapeHtml(service.name) +
                 '<small>' + escapeHtml(service.group || '') + '</small></span>' +
                 '<span class="num">' + escapeHtml(service.description || '') + '</span>' +
-                '<span class="num">' + (service.latency_ms === null || service.latency_ms === undefined ? '—' : service.latency_ms + ' ms') + '</span>' +
-                '<span class="num">' + (service.uptime_pct === null || service.uptime_pct === undefined ? '—' : service.uptime_pct.toFixed(1) + ' %') + '</span>' +
+                '<span class="num">' + (latencyValue === null ? '—' : latencyValue + ' ms') + '</span>' +
+                '<span class="num">' + (uptimeValue === null ? '—' : uptimeValue.toFixed(1) + ' %') + '</span>' +
                 '<span class="num">' + version + update + '</span>' +
                 '<span class="num">' + (service.url ? escapeHtml(service.url.replace(/^https?:\/\//, '')) : '—') + '</span>' +
                 '</div>'
@@ -584,13 +677,17 @@
             })
             .join('')
         : '<p class="empty">Aucune application ne correspond a ce filtre.</p>';
+      if (listHtml !== lastListHtml) {
+        lastListHtml = listHtml;
+        $('#apps-list').innerHTML = listHtml;
+      }
     }
 
     $('#apps-title').textContent =
       state.group === 'fav'
         ? 'Favoris'
         : state.group === 'problems'
-          ? 'Problèmes'
+          ? 'Problemes'
         : state.group.indexOf('group:') === 0
           ? state.group.slice(6)
           : 'Applications';
@@ -617,8 +714,8 @@
       ['VM / conteneurs', (totals.vms || 0) + ' / ' + (totals.containers || 0)],
       ['Version PVE', cluster.version ? 'PVE ' + cluster.version : '—'],
       ['Quorum', cluster.quorum === null || cluster.quorum === undefined ? '—' : String(cluster.quorum)],
-      ['Uptime tableau', fmtDuration(data.server.uptime_seconds)],
-      ['Flux', data.server.demo ? 'donnees simulees' : 'direct'],
+      ['Uptime tableau', fmtDuration((data.server || {}).uptime_seconds)],
+      ['Flux', (data.server || {}).demo ? 'donnees simulees' : 'direct'],
     ];
     $('#cluster-kv').innerHTML = rows
       .map(
@@ -708,18 +805,19 @@
               guest.status === 'running' ? 'running' : guest.status === 'stopped' ? 'stopped' : 'unknown';
             const mem = guest.maxmem ? guest.mem / guest.maxmem : 0;
             const disk = guest.maxdisk ? guest.disk / guest.maxdisk : 0;
+            const kind = guest.kind === 'lxc' ? 'lxc' : 'qemu';
             const actions = running
-              ? '<button class="act" data-act="shutdown">Eteindre</button>' +
-                '<button class="act" data-act="reboot">Redemarrer</button>' +
-                '<button class="act danger" data-act="stop">Arreter</button>'
-              : '<button class="act primary" data-act="start">Demarrer</button>';
+              ? '<button type="button" class="act" data-act="shutdown">Eteindre</button>' +
+                '<button type="button" class="act" data-act="reboot">Redemarrer</button>' +
+                '<button type="button" class="act danger" data-act="stop">Arreter</button>'
+              : '<button type="button" class="act primary" data-act="start">Demarrer</button>';
             return `
-              <article class="guest ${(running ? '' : 'offline')}" data-vmid="${guest.vmid}" data-kind="${guest.kind}">
+              <article class="guest ${(running ? '' : 'offline')}" data-vmid="${escapeHtml(String(guest.vmid))}" data-kind="${kind}">
                 <div class="guest-head">
-                  <span class="type ${guest.kind}">${(guest.kind === 'lxc' ? 'CT' : 'VM')}</span>
+                  <span class="type ${kind}">${(kind === 'lxc' ? 'CT' : 'VM')}</span>
                   <div class="guest-id">
                     <h3>${escapeHtml(guest.name || ('invite ' + guest.vmid))}</h3>
-                    <small>${guest.kind.toUpperCase()} ${guest.vmid} · ${escapeHtml(guest.node)} · ${fmtDuration(guest.uptime)}</small>
+                    <small>${kind.toUpperCase()} ${escapeHtml(String(guest.vmid))} · ${escapeHtml(guest.node)} · ${fmtDuration(guest.uptime)}</small>
                   </div>
                   <span class="status ${statusClass}">${escapeHtml(guest.status)}</span>
                 </div>
@@ -786,13 +884,45 @@
       : '<p class="empty">Aucune tache recente.</p>';
   }
 
+  const PVE_COMMANDS = [
+    'pveum user add proxydash@pve',
+    'pveum aclmod / -user proxydash@pve -role PVEAuditor',
+    'pveum user token add proxydash@pve proxydash --privsep 0',
+  ];
+
+  function renderPveSetup(data) {
+    const server = (data && data.server) || {};
+    const configured = server.proxmox !== false;
+    const connected = configured && server.proxmox_connected !== false;
+    const commands = $('#pve-setup-cmds');
+    if (commands) {
+      commands.innerHTML = configured
+        ? ''
+        : PVE_COMMANDS.map((cmd) => '<code class="cmd">' + escapeHtml(cmd) + '</code>').join('');
+    }
+    const intro = $('#pve-setup-intro');
+    if (intro) {
+      intro.textContent = !configured
+        ? "Aucun cluster Proxmox n'est configure. Executez les trois commandes ci-dessous sur le noeud Proxmox, puis collez l'identifiant du jeton et son secret dans la modale Parametres."
+        : 'Connexion au cluster impossible: ' + (server.proxmox_error || 'erreur inconnue') +
+          ". Verifiez l'endpoint et le jeton dans la modale Parametres.";
+    }
+    const sub = $('#pve-setup-sub');
+    if (sub) sub.textContent = configured ? 'Connexion a verifier' : 'Cluster non configure';
+    const setup = $('#pve-setup');
+    if (setup) setup.hidden = connected;
+    const grid = $('#view-proxmox .grid');
+    if (grid) grid.hidden = !connected;
+  }
+
   function renderProxmox(data) {
-    if (data.server && data.server.proxmox === false) {
-      $('#pve-empty').hidden = false;
-      $('#pve-sub').textContent = 'non configure';
+    renderPveSetup(data);
+    const server = data.server || {};
+    const connected = server.proxmox !== false && server.proxmox_connected !== false;
+    if (!connected) {
+      $('#pve-sub').textContent = server.proxmox === false ? 'non configure' : 'connexion impossible';
       return;
     }
-    $('#pve-empty').hidden = true;
     renderCluster(data);
     renderNodes(data);
     renderGuests(data);
@@ -809,26 +939,27 @@
   function render() {
     const data = state.data;
     if (!data) return;
+    /* server/cluster peuvent manquer dans une reponse partielle. */
+    const server = data.server || {};
+    const cluster = data.cluster || {};
 
-    $('#brand-title').textContent = data.server.title || 'Proxydash';
+    $('#brand-title').textContent = server.title || 'Proxydash';
     $('#cluster-chip').textContent =
-      data.server.proxmox === false
+      server.proxmox === false
         ? (data.totals ? data.totals.services || 0 : 0) + ' applications'
-        : data.cluster.name || 'cluster';
-    $('#demo-chip').hidden = !data.server.demo;
+        : cluster.name || 'cluster';
+    $('#demo-chip').hidden = !server.demo;
 
     renderNav();
-    renderApps();
+    /* les filtres sont synchronises avant le rendu pour rester coherents. */
     syncFilterOptions(data);
+    renderApps();
     if (state.view === 'proxmox') {
       renderProxmox(data);
     }
   }
 
   function switchView(view, group) {
-    if (view === 'proxmox' && state.data && state.data.server.proxmox === false) {
-      view = 'apps';
-    }
     state.view = view;
     if (group !== undefined) state.group = group;
     $('#view-apps').hidden = view !== 'apps';
@@ -854,13 +985,16 @@
 
   async function refresh() {
     try {
-      const response = await fetch('/api/overview', { headers: { Accept: 'application/json' } });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      state.data = await response.json();
+      const response = await apiFetch('/api/overview', { headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(errorMessage({}, response.status));
+      const payload = await response.json().catch(() => null);
+      if (!payload || typeof payload !== 'object') throw new Error('Reponse invalide du serveur');
+      state.data = payload;
+      state.offline = false;
       setLive('ok', 'en direct');
       render();
       schedulePoll();
-      fetch('/api/incidents')
+      apiFetch('/api/incidents')
         .then((answer) => answer.json())
         .then((incidents) => {
           state.incidents = Array.isArray(incidents) ? incidents : [];
@@ -870,7 +1004,11 @@
         .catch(() => {});
     } catch (err) {
       setLive('ko', 'hors ligne');
-      toast('ko', 'Connexion au serveur perdue', err.message);
+      /* un seul toast par coupure, pas un a chaque sondage. */
+      if (!state.offline) {
+        state.offline = true;
+        toast('ko', 'Connexion au serveur perdue', err.message);
+      }
     }
   }
 
@@ -906,6 +1044,24 @@
     return token ? { 'X-Api-Token': token } : {};
   }
 
+  /* Toutes les requetes API passent par ici : le jeton de session est
+     joint systematiquement (ecritures de configuration, actions Proxmox,
+     lecture de la configuration complete d'une machine). */
+  const apiFetch = (path, options) => {
+    const opts = Object.assign({}, options || {});
+    opts.headers = Object.assign({}, authHeaders(), opts.headers || {});
+    return fetch(path, opts);
+  };
+
+  /* Message lisible : un 401 signifie qu'un jeton est configure sur le serveur. */
+  const errorMessage = (payload, status) => {
+    if (status === 401 || status === 403) {
+      return 'Jeton API requis : renseignez-le dans Parametres';
+    }
+    const detail = payload && payload.error ? String(payload.error) : '';
+    return detail || 'HTTP ' + status;
+  };
+
   const ACTION_LABEL = {
     start: 'demarrer',
     stop: 'arreter',
@@ -924,12 +1080,17 @@
     }
     if (button) button.disabled = true;
     try {
-      const response = await fetch('/api/guests/' + kind + '/' + vmid + '/' + action, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
+      const response = await apiFetch(
+        '/api/guests/' +
+          encodeURIComponent(kind) +
+          '/' +
+          encodeURIComponent(String(vmid)) +
+          '/' +
+          encodeURIComponent(action),
+        { method: 'POST' },
+      );
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+      if (!response.ok) throw new Error(errorMessage(payload, response.status));
       toast('ok', 'Action envoyee', (guest ? guest.name : vmid) + ' : ' + label);
       scheduleRefresh(400);
     } catch (err) {
@@ -939,21 +1100,48 @@
     }
   }
 
-  function openServiceDrawer(name) {
+  /* Un calque ouvert (tiroir, palette, modales) bloque le defilement du fond ;
+     a la fermeture le focus revient sur l'element qui l avait ouvert. */
+  function syncBodyLock() {
+    const open =
+      $('#drawer').classList.contains('open') ||
+      !$('#palette').hidden ||
+      !$('#settings').hidden ||
+      !$('#service-form').hidden;
+    document.body.classList.toggle('modal-open', open);
+  }
+
+  function rememberFocus() {
+    const active = document.activeElement;
+    if (active && active !== document.body) state.lastFocus = active;
+  }
+
+  function restoreFocus() {
+    const node = state.lastFocus;
+    state.lastFocus = null;
+    if (node && node.isConnected && typeof node.focus === 'function') node.focus();
+  }
+
+  async function openServiceDrawer(name) {
     const service = ((state.data && state.data.services) || []).find((item) => item.name === name);
     if (!service) return;
     $('#drawer-title').textContent = service.name;
     const statusLabel =
       service.status === 'up' ? 'en ligne' : service.status === 'down' ? 'hors ligne' : service.status;
+    const latencyValue = toNumber(service.latency_ms, null);
+    const uptimeValue = toNumber(service.uptime_pct, null);
     const rows = [
       ['Groupe', service.group || '—'],
       ['Etat', statusLabel],
-      ['Latence', service.latency_ms === null || service.latency_ms === undefined ? '—' : service.latency_ms + ' ms'],
-      ['Disponibilite', service.uptime_pct === null || service.uptime_pct === undefined ? '—' : service.uptime_pct.toFixed(1) + ' %'],
+      ['Latence', latencyValue === null ? '—' : latencyValue + ' ms'],
+      ['Disponibilite', uptimeValue === null ? '—' : uptimeValue.toFixed(1) + ' %'],
       ['Dernier controle', service.last_check ? fmtAgo(service.last_check) : '—'],
       ['Adresse', service.url || '—'],
       ['Sonde', service.status === 'none' ? 'aucune' : service.status],
       ['Tags', (service.tags || []).join(', ') || '—'],
+      ['Version', service.version || '—'],
+      ['Derniere version', service.version_latest || '—'],
+      ['Source', service.version_source || '—'],
     ];
     const widgets = (service.widgets || [])
       .map(
@@ -978,14 +1166,38 @@
         .join('') +
       '</div>' +
       (widgets ? '<h4 class="drawer-sub">Donnees en direct</h4><div class="detail-grid">' + widgets + '</div>' : '') +
-      '<h4 class="drawer-sub">Disponibilite sur 7 jours</h4>' + heatmap(service.buckets || [], 168) +
-      '<h4 class="drawer-sub">Disponibilite sur 24 heures</h4>' + heatmap(service.buckets || [], 24) +
+      '<h4 class="drawer-sub">Disponibilite sur 7 jours</h4><div id="drawer-heat-7d"><p class="hint">Chargement de la disponibilite...</p></div>' +
+      '<h4 class="drawer-sub">Disponibilite sur 24 heures</h4><div id="drawer-heat-24h"><p class="hint">Chargement de la disponibilite...</p></div>' +
       message +
       '<div class="spark-box"><small>Disponibilite</small>' + sparkline(service.history || []) + '</div>';
 
+    rememberFocus();
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
     $('#scrim').hidden = false;
+    syncBodyLock();
+    const closeButton = $('#drawer-close');
+    if (closeButton) closeButton.focus();
+
+    const token = ++state.drawerToken;
+    /* les deux fenetres de disponibilite sont chargees en parallele. */
+    const [week, day] = await Promise.all([
+      fetchHeatmap(service.name, 168),
+      fetchHeatmap(service.name, 24),
+    ]);
+    if (token !== state.drawerToken) return;
+    const weekHolder = $('#drawer-heat-7d');
+    if (weekHolder) {
+      weekHolder.innerHTML = week === null
+        ? '<p class="hint">Disponibilite indisponible.</p>'
+        : heatmapGrid(week);
+    }
+    const dayHolder = $('#drawer-heat-24h');
+    if (dayHolder) {
+      dayHolder.innerHTML = day === null
+        ? '<p class="hint">Disponibilite indisponible.</p>'
+        : heatmapGrid(day);
+    }
   }
 
   async function openGuestDrawer(kind, vmid) {
@@ -993,9 +1205,13 @@
     if (!guest) return;
     $('#drawer-title').textContent = guest.name || ('Machine ' + vmid);
     $('#drawer-body').innerHTML = '<p class="hint">Chargement de la configuration...</p>';
+    rememberFocus();
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
     $('#scrim').hidden = false;
+    syncBodyLock();
+    const closeButton = $('#drawer-close');
+    if (closeButton) closeButton.focus();
 
     const mem = guest.maxmem ? guest.mem / guest.maxmem : 0;
     const cpu = guest.cpu || 0;
@@ -1013,7 +1229,9 @@
 
     let configHtml = '';
     try {
-      const response = await fetch('/api/guests/' + kind + '/' + vmid + '/config');
+      const response = await apiFetch(
+        '/api/guests/' + encodeURIComponent(kind) + '/' + encodeURIComponent(String(vmid)) + '/config',
+      );
       if (response.ok) {
         const payload = await response.json();
         const config = payload.config || {};
@@ -1049,9 +1267,13 @@
     if (!node) return;
     $('#drawer-title').textContent = 'Noeud ' + name;
     $('#drawer-body').innerHTML = '<p class="hint">Chargement...</p>';
+    rememberFocus();
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
     $('#scrim').hidden = false;
+    syncBodyLock();
+    const closeButton = $('#drawer-close');
+    if (closeButton) closeButton.focus();
 
     const details = [
       ['Etat', node.status],
@@ -1065,7 +1287,9 @@
 
     let logs = [];
     try {
-      const response = await fetch('/api/nodes/' + encodeURIComponent(name) + '/journal?limit=30');
+      const response = await apiFetch(
+        '/api/nodes/' + encodeURIComponent(name) + '/journal?limit=30',
+      );
       if (response.ok) {
         const payload = await response.json();
         logs = payload.entries || [];
@@ -1100,9 +1324,12 @@
   }
 
   function closeDrawer() {
+    state.drawerToken += 1;
     $('#drawer').classList.remove('open');
     $('#drawer').setAttribute('aria-hidden', 'true');
     $('#scrim').hidden = true;
+    syncBodyLock();
+    restoreFocus();
   }
 
   /* ---------------- palette ---------------- */
@@ -1114,7 +1341,7 @@
     (data.services || []).forEach((service) => {
       items.push({
         label: service.name,
-        hint: (service.group || '') + ' · ' + (service.description || ''),
+        hint: [service.group, service.description].filter(Boolean).join(' · '),
         icon: service.icon || '◆',
         type: 'service',
         url: service.url,
@@ -1123,7 +1350,9 @@
     (data.guests || []).forEach((guest) => {
       items.push({
         label: guest.name || 'Machine ' + guest.vmid,
-        hint: guest.kind + ' · ' + guest.node + ' · ' + guest.vmid + ' · ' + guest.status,
+        hint: [guest.kind || 'machine', guest.node, guest.vmid, guest.status]
+          .filter((part) => part !== null && part !== undefined && part !== '')
+          .join(' · '),
         icon: guest.kind === 'lxc' ? 'CT' : 'VM',
         type: 'guest',
         vmid: guest.vmid,
@@ -1133,7 +1362,7 @@
     (data.nodes || []).forEach((node) => {
       items.push({
         label: node.node,
-        hint: 'noeud · ' + node.status,
+        hint: 'noeud' + (node.status ? ' · ' + node.status : ''),
         icon: 'ND',
         type: 'node',
       });
@@ -1165,22 +1394,27 @@
   }
 
   function openPalette() {
+    rememberFocus();
     $('#palette').hidden = false;
     $('#palette-input').value = '';
     renderPalette('');
     $('#palette-input').focus();
+    syncBodyLock();
   }
 
   function closePalette() {
     $('#palette').hidden = true;
+    syncBodyLock();
+    restoreFocus();
   }
 
   function runPaletteItem(item) {
     closePalette();
     if (!item) return;
     if (item.type === 'service') {
-      if (item.url) {
-        window.open(item.url, '_blank', 'noopener');
+      const url = safeUrl(item.url);
+      if (url) {
+        window.open(url, '_blank', 'noopener');
       } else {
         openServiceDrawer(item.label);
       }
@@ -1287,9 +1521,17 @@
     } catch (err) {
       order = [];
     }
+    if (!Array.isArray(order)) order = [];
     const grid = $('#view-proxmox .grid');
+    if (!grid) return;
+    /* le contenu du localStorage n'est pas fiable : on compare les
+       data-section sans construire de selecteur CSS. */
     order.forEach((section) => {
-      const card = grid.querySelector('[data-section="' + section + '"]');
+      if (typeof section !== 'string') return;
+      const card = Array.prototype.find.call(
+        grid.children,
+        (child) => child.dataset && child.dataset.section === section,
+      );
       if (card) grid.appendChild(card);
     });
   }
@@ -1316,9 +1558,12 @@
       if (!target || target === dragged) return;
       if (target.parentElement !== dragged.parentElement) return;
       const box = target.getBoundingClientRect();
-      const before = event.clientY < box.top + box.height / 2;
+      /* position d'insertion : colonne si la meme rangee, sinon ligne. */
+      const sameRow = event.clientY >= box.top && event.clientY <= box.bottom;
+      const before = sameRow
+        ? event.clientX < box.left + box.width / 2
+        : event.clientY < box.top;
       target.parentElement.insertBefore(dragged, before ? target : target.nextSibling);
-      state.tileOrder = $$('.tile').map((tile) => tile.dataset.name);
     });
 
     grid.addEventListener('drop', (event) => {
@@ -1359,6 +1604,7 @@
     });
 
     grid.addEventListener('dragover', (event) => {
+      if (!dragged) return;
       event.preventDefault();
       const target = event.target.closest('.card');
       $$('.card', grid).forEach((card) => card.classList.toggle('drop-target', card === target));
@@ -1397,12 +1643,16 @@
         if (!window.confirm('Redemarrer ' + guest + ' ?')) return;
         rebootButton.disabled = true;
         try {
-          const response = await fetch(
-            '/api/guests/' + rebootButton.dataset.kind + '/' + rebootButton.dataset.reboot + '/reboot',
-            { method: 'POST', headers: authHeaders() },
+          const response = await apiFetch(
+            '/api/guests/' +
+              encodeURIComponent(rebootButton.dataset.kind) +
+              '/' +
+              encodeURIComponent(rebootButton.dataset.reboot) +
+              '/reboot',
+            { method: 'POST' },
           );
           const payload = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+          if (!response.ok) throw new Error(errorMessage(payload, response.status));
           toast('ok', 'Redemarrage demande', guest);
         } catch (err) {
           toast('ko', 'Redemarrage impossible', err.message);
@@ -1438,7 +1688,7 @@
 
       const tile = event.target.closest('.tile');
       if (tile) {
-        const url = tile.dataset.url;
+        const url = safeUrl(tile.dataset.url);
         if (url) {
           window.open(url, '_blank', 'noopener');
         } else {
@@ -1485,20 +1735,17 @@
       state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
       applySettings();
     });
-    $('#settings-btn').addEventListener('click', () => {
-      $('#settings').hidden = false;
-      const token = $('#set-token');
-      if (token) token.value = sessionStorage.getItem(TOKEN_KEY) || '';
-    });
-    $('#settings-close').addEventListener('click', () => {
-      $('#settings').hidden = true;
-    });
+    $('#settings-btn').addEventListener('click', () => openSettings(false));
+    $('#pve-test').addEventListener('click', testProxmox);
+    $('#pve-save').addEventListener('click', saveProxmox);
+    $('#pve-configure').addEventListener('click', () => openSettings(true));
+    $('#settings-close').addEventListener('click', closeSettings);
     $('#palette-close').addEventListener('click', closePalette);
     $('#palette').addEventListener('click', (event) => {
       if (event.target.id === 'palette') closePalette();
     });
     $('#settings').addEventListener('click', (event) => {
-      if (event.target.id === 'settings') $('#settings').hidden = true;
+      if (event.target.id === 'settings') closeSettings();
     });
 
     $('#apps-search').addEventListener('input', (event) => {
@@ -1611,21 +1858,33 @@
       applySettings();
     });
 
-    $('#set-token').addEventListener('change', (event) => {
+    /* Le jeton est memorise des la frappe : il doit survivre a la fermeture
+       de la modale (Echap) puis a un rechargement de la page. */
+    const saveToken = () => {
+      const field = $('#set-token');
+      if (!field) return;
       try {
-        sessionStorage.setItem(TOKEN_KEY, event.target.value || '');
+        sessionStorage.setItem(TOKEN_KEY, field.value || '');
       } catch (err) {
         /* storage unavailable */
       }
-    });
+    };
+    $('#set-token').addEventListener('input', saveToken);
+    $('#set-token').addEventListener('change', saveToken);
 
     document.addEventListener('keydown', (event) => {
-      const tile = event.target.closest && event.target.closest('.tile');
+      const typing = isTypingTarget(event.target);
+      const tile = !typing && event.target.closest && event.target.closest('.tile');
       if (tile && (event.key === 'Enter' || event.key === ' ')) {
+        /* un bouton interne (favori, info) garde son propre comportement :
+           on n'ouvre pas l'application en double. */
+        if (event.target.closest('button')) return;
         event.preventDefault();
         const url = tile.dataset.url;
         if (url) {
           window.open(url, '_blank', 'noopener');
+        } else {
+          openServiceDrawer(tile.dataset.name);
         }
         return;
       }
@@ -1637,11 +1896,12 @@
       }
       if (event.key === 'Escape') {
         if (!$('#palette').hidden) closePalette();
-        else if (!$('#settings').hidden) $('#settings').hidden = true;
+        else if (!$('#settings').hidden) closeSettings();
+        else if (!$('#service-form').hidden) closeServiceForm();
         else closeDrawer();
         return;
       }
-      if (event.key === '/' && document.activeElement.tagName !== 'INPUT') {
+      if (event.key === '/' && !typing) {
         event.preventDefault();
         if (state.view === 'apps') {
           $('#apps-search').focus();
@@ -1672,23 +1932,27 @@
       const remove = event.target.closest('[data-del]');
       if (remove) deleteService(remove.dataset.del);
     });
-    $('#form-close').addEventListener('click', () => {
-      $('#service-form').hidden = true;
-    });
-    $('#form-cancel').addEventListener('click', () => {
-      $('#service-form').hidden = true;
-    });
+    $('#form-close').addEventListener('click', closeServiceForm);
+    $('#form-cancel').addEventListener('click', closeServiceForm);
     $('#service-form').addEventListener('click', (event) => {
-      if (event.target.id === 'service-form') $('#service-form').hidden = true;
+      if (event.target.id === 'service-form') closeServiceForm();
     });
     $('#form-save').addEventListener('click', saveServiceForm);
 
     /* raccourcis clavier */
     let pendingKey = null;
     document.addEventListener('keydown', (event) => {
-      const tag = event.target && event.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      /* pas de raccourci global pendant une saisie ou sous un calque ouvert. */
+      if (isTypingTarget(event.target)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        !$('#palette').hidden ||
+        !$('#settings').hidden ||
+        !$('#service-form').hidden ||
+        $('#drawer').classList.contains('open')
+      ) {
+        return;
+      }
       const key = event.key.toLowerCase();
 
       if (pendingKey === 'g') {
@@ -1716,7 +1980,7 @@
         return;
       }
       if (key === '?' || (key === '/' && event.shiftKey)) {
-        $('#settings').hidden = false;
+        openSettings(false);
         return;
       }
     });
@@ -1734,8 +1998,9 @@
 
   async function loadIncidents() {
     try {
-      const response = await fetch('/api/incidents');
-      const incidents = await response.json();
+      const response = await apiFetch('/api/incidents');
+      const incidents = await response.json().catch(() => []);
+      if (!response.ok) throw new Error(errorMessage(incidents, response.status));
       state.incidents = Array.isArray(incidents) ? incidents : [];
     } catch (err) {
       state.incidents = [];
@@ -1765,7 +2030,7 @@
             );
           })
           .join('')
-      : '<p class="empty">Aucun incident enregistre. C’est une bonne nouvelle.</p>';
+      : '<p class="empty">Aucun incident enregistre. C\'est une bonne nouvelle.</p>';
   }
 
   /* ---------------- gestion des applications ---------------- */
@@ -1773,15 +2038,17 @@
   async function loadManage() {
     const holder = $('#manage-list');
     try {
-      const response = await fetch('/api/config/services');
-      const services = await response.json();
+      const response = await apiFetch('/api/config/services');
+      const services = await response.json().catch(() => []);
+      if (!response.ok) throw new Error(errorMessage(services, response.status));
+      const rows = Array.isArray(services) ? services : [];
       $('#manage-sub').textContent = state.configWritable
         ? state.configPath
         : 'configuration non modifiable (' + (state.configPath || 'sans fichier') + ')';
-      holder.innerHTML = (services || []).length
-        ? services
+      holder.innerHTML = rows.length
+        ? rows
             .map((service) => {
-              const icon = service.icon && service.icon.indexOf('http') === 0 ? '🔗' : service.icon || '◆';
+              const icon = service.icon && isHttpUrl(service.icon) ? '🔗' : service.icon || '◆';
               return (
                 '<div class="manage-row" data-name="' + escapeHtml(service.name) + '">' +
                 '<span class="icon">' + escapeHtml(icon) + '</span>' +
@@ -1800,6 +2067,14 @@
     }
   }
 
+  function closeServiceForm() {
+    $('#service-form').hidden = true;
+    /* l'etat du formulaire est reinitialise : pas de modification fantome. */
+    state.editing = null;
+    syncBodyLock();
+    restoreFocus();
+  }
+
   function openServiceForm(service) {
     const editing = service || null;
     $('#form-title').textContent = editing ? 'Modifier ' + editing.name : 'Nouvelle application';
@@ -1814,7 +2089,9 @@
     $('#f-version-url').value = editing && editing.version_url ? editing.version_url : '';
     $('#f-notify').value = editing && editing.notify === false ? 'false' : 'true';
     state.editing = editing ? editing.name : null;
+    rememberFocus();
     $('#service-form').hidden = false;
+    syncBodyLock();
     $('#f-name').focus();
   }
 
@@ -1838,38 +2115,38 @@
       widgets: [],
     };
     if (!payload.name) {
-      toast('ko', 'Nom manquant', 'Une application a besoin d’un nom.');
+      toast('ko', 'Nom manquant', 'Une application a besoin d\'un nom.');
       return;
     }
-    const url = state.editing
-      ? '/api/config/services/' + encodeURIComponent(state.editing)
+    const editing = state.editing;
+    const url = editing
+      ? '/api/config/services/' + encodeURIComponent(editing)
       : '/api/config/services';
     try {
-      const response = await fetch(url, {
-        method: state.editing ? 'PUT' : 'POST',
+      const response = await apiFetch(url, {
+        method: editing ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'HTTP ' + response.status);
-      $('#service-form').hidden = true;
-      toast('ok', state.editing ? 'Application modifiee' : 'Application ajoutee', payload.name);
-      state.editing = null;
+      if (!response.ok) throw new Error(errorMessage(result, response.status));
+      closeServiceForm();
+      toast('ok', editing ? 'Application modifiee' : 'Application ajoutee', payload.name);
       await refresh();
       loadManage();
     } catch (err) {
-      toast('ko', 'Echec de l’enregistrement', err.message);
+      toast('ko', 'Echec de l\'enregistrement', err.message);
     }
   }
 
   async function deleteService(name) {
     if (!window.confirm('Supprimer ' + name + ' de la configuration ?')) return;
     try {
-      const response = await fetch('/api/config/services/' + encodeURIComponent(name), {
+      const response = await apiFetch('/api/config/services/' + encodeURIComponent(name), {
         method: 'DELETE',
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'HTTP ' + response.status);
+      if (!response.ok) throw new Error(errorMessage(result, response.status));
       toast('ok', 'Application supprimee', name);
       await refresh();
       loadManage();
@@ -1880,36 +2157,28 @@
 
   /* ---------------- heatmap ---------------- */
 
-  function heatmap(buckets, hours) {
-    const data = buckets || [];
-    const now = Math.floor(Date.now() / 1000);
-    const cells = [];
-    for (let index = hours - 1; index >= 0; index -= 1) {
-      const start = now - (index + 1) * 3600;
-      const end = now - index * 3600;
-      let ok = 0;
-      let total = 0;
-      data.forEach((bucket) => {
-        if (bucket.ts >= start && bucket.ts < end) {
-          ok += bucket.ok;
-          total += bucket.total;
-        }
-      });
-      cells.push(total === 0 ? -1 : ok / total);
-    }
-    const rows = [];
-    for (let index = 0; index < cells.length; index += 24) {
-      rows.push(cells.slice(index, index + 24));
+  function heatmapGrid(grid) {
+    const rows = Array.isArray(grid) ? grid : [];
+    if (!rows.length) {
+      return '<p class="hint">Aucune donnee de disponibilite pour cette periode.</p>';
     }
     const html = rows
       .map((row) => {
-        const line = row
+        const cells = (Array.isArray(row) ? row : [])
           .map((ratio) => {
-            const cls = ratio < 0 ? '' : ratio === 1 ? ' ok' : ratio > 0.5 ? ' partial' : ' ko';
+            const value = ratio === null || ratio === undefined ? null : Number(ratio);
+            const cls =
+              value === null || isNaN(value)
+                ? ''
+                : value >= 1
+                  ? ' ok'
+                  : value > 0.5
+                    ? ' partial'
+                    : ' ko';
             return '<span class="heat-cell' + cls + '"></span>';
           })
           .join('');
-        return '<div class="heat-row">' + line + '</div>';
+        return '<div class="heat-row">' + cells + '</div>';
       })
       .join('');
     return (
@@ -1923,6 +2192,155 @@
     );
   }
 
+  async function fetchHeatmap(name, hours) {
+    try {
+      const response = await apiFetch(
+        '/api/services/' + encodeURIComponent(name) + '/heatmap?hours=' + hours,
+      );
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const payload = await response.json();
+      return payload && Array.isArray(payload.grid) ? payload.grid : [];
+    } catch (err) {
+      return null;
+    }
+  }
+
+
+  /* ---------------- parametres proxmox ---------------- */
+
+  const pveValue = (selector) => {
+    const field = $(selector);
+    return field ? String(field.value || '').trim() : '';
+  };
+
+  function setPveStatus(kind, message) {
+    const status = $('#pve-status');
+    if (!status) return;
+    status.className = 'hint' + (kind ? ' ' + kind : '');
+    status.textContent = message || '';
+  }
+
+  function proxmoxPayload() {
+    const payload = {
+      endpoint: pveValue('#pve-endpoint'),
+      verify_tls: Boolean($('#pve-verify-tls') && $('#pve-verify-tls').checked),
+    };
+    const tokenId = pveValue('#pve-token-id');
+    const secret = pveValue('#pve-secret');
+    const username = pveValue('#pve-username');
+    const password = pveValue('#pve-password');
+    if (tokenId) payload.token_id = tokenId;
+    if (secret) payload.secret = secret;
+    if (username) payload.username = username;
+    if (password) payload.password = password;
+    return payload;
+  }
+
+  async function loadProxmoxStatus() {
+    try {
+      const response = await apiFetch('/api/proxmox/status');
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(errorMessage(payload, response.status));
+      const endpoint = payload.endpoint ? String(payload.endpoint) : '';
+      const field = $('#pve-endpoint');
+      if (field && endpoint && !field.value) field.value = endpoint;
+      if (payload.connected) {
+        const cluster = payload.cluster || {};
+        const nodes = (cluster.nodes || []).length;
+        setPveStatus(
+          'ok',
+          'Connexion active au cluster ' + (cluster.name || 'Proxmox') + ' (' + nodes + ' noeud(s)).',
+        );
+      } else if (payload.configured) {
+        setPveStatus('ko', payload.error || 'Cluster configure mais injoignable.');
+      } else {
+        setPveStatus('', 'Aucun cluster Proxmox configure.');
+      }
+    } catch (err) {
+      setPveStatus('ko', 'Statut Proxmox indisponible: ' + err.message);
+    }
+  }
+
+  async function testProxmox() {
+    const button = $('#pve-test');
+    if (button) button.disabled = true;
+    setPveStatus('', 'Test de connexion en cours...');
+    try {
+      const response = await apiFetch('/api/proxmox/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proxmoxPayload()),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(errorMessage(payload, response.status));
+      if (payload.ok) {
+        const cluster = payload.cluster || {};
+        setPveStatus(
+          'ok',
+          'Connexion reussie: cluster ' + (cluster.name || 'Proxmox') + ', ' +
+            (cluster.nodes || []).length + ' noeud(s).',
+        );
+        toast('ok', 'Connexion Proxmox reussie', cluster.name || 'cluster');
+      } else {
+        setPveStatus('ko', payload.error || 'Connexion refusee.');
+      }
+    } catch (err) {
+      setPveStatus('ko', err.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function saveProxmox() {
+    const button = $('#pve-save');
+    if (button) button.disabled = true;
+    try {
+      const response = await apiFetch('/api/proxmox/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proxmoxPayload()),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(errorMessage(payload, response.status));
+      if (payload.ok) {
+        setPveStatus('ok', 'Configuration Proxmox enregistree.');
+        toast('ok', 'Proxmox configure', 'Connexion enregistree dans la configuration.');
+        await refresh();
+      } else {
+        setPveStatus('ko', payload.error || 'Enregistrement impossible.');
+        toast('ko', 'Enregistrement impossible', payload.error || 'configuration non modifiable');
+      }
+    } catch (err) {
+      setPveStatus('ko', err.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function closeSettings() {
+    $('#settings').hidden = true;
+    syncBodyLock();
+    restoreFocus();
+  }
+
+  function openSettings(proxmox) {
+    rememberFocus();
+    $('#settings').hidden = false;
+    syncBodyLock();
+    const token = $('#set-token');
+    if (token) {
+      try {
+        token.value = sessionStorage.getItem(TOKEN_KEY) || '';
+      } catch (err) {
+        token.value = '';
+      }
+    }
+    loadProxmoxStatus();
+    if (proxmox) {
+      const section = $('#pve-settings');
+      if (section && section.scrollIntoView) section.scrollIntoView({ block: 'nearest' });
+    }
+  }
 
   /* ---------------- rapport ---------------- */
 
@@ -1934,11 +2352,13 @@
   async function loadReport() {
     const month = $('#report-month').value || currentMonth();
     try {
-      const response = await fetch('/api/report?month=' + encodeURIComponent(month));
-      const report = await response.json();
+      const response = await apiFetch('/api/report?month=' + encodeURIComponent(month));
+      const report = await response.json().catch(() => null);
+      if (!response.ok || !report) throw new Error(errorMessage(report, response.status));
       state.report = report;
       renderReport();
     } catch (err) {
+      state.report = null;
       $('#report-list').innerHTML = '<p class="empty">Rapport indisponible.</p>';
     }
   }
@@ -1952,18 +2372,24 @@
     $('#report-sub').textContent =
       report.month + ' · ' + rows.length + ' services · ' + totalIncidents + ' incident(s) · ' + fmtDuration(totalDown) + ' indisponible';
 
-    const sorted = rows.slice().sort((a, b) => a.availability - b.availability);
+    const sorted = rows.slice().sort((a, b) => toNumber(a.availability, 0) - toNumber(b.availability, 0));
     $('#report-list').innerHTML =
       '<div class="report-row header"><span>Service</span><span class="num">Disponibilite</span><span class="num">Incidents</span><span class="num">Indisponible</span><span class="num">Etat</span></div>' +
       (sorted.length
         ? sorted
             .map((row) => {
-              const pct = row.availability;
+              // Une disponibilite inconnue ne doit pas s'afficher 0 % :
+              // cela ferait croire a une panne complete.
+              const known = row.availability !== null && row.availability !== undefined && row.availability !== '';
+              const pct = toNumber(row.availability, 0);
               const cls = pct >= 99.9 ? '' : pct >= 99 ? 'warn' : 'danger';
+              const cell = known
+                ? '<span class="num bar-cell"><span class="bar ' + cls + '"><i style="width:' + Math.max(2, Math.min(100, pct)) + '%"></i></span><b>' + pct.toFixed(2) + ' %</b></span>'
+                : '<span class="num">—</span>';
               return (
                 '<div class="report-row">' +
                 '<span>' + escapeHtml(row.service) + ' <small>' + escapeHtml(row.group || '') + '</small></span>' +
-                '<span class="num bar-cell"><span class="bar ' + cls + '"><i style="width:' + Math.max(2, Math.min(100, pct)) + '%"></i></span><b>' + pct.toFixed(2) + ' %</b></span>' +
+                cell +
                 '<span class="num">' + (row.incidents || 0) + '</span>' +
                 '<span class="num">' + fmtDuration(row.downtime || 0) + '</span>' +
                 '<span class="num">' + escapeHtml(row.current || '') + '</span>' +
@@ -1975,30 +2401,9 @@
   }
 
   function exportReportCsv() {
-    const report = state.report;
-    if (!report || !report.rows) return;
-    const header = ['service', 'categorie', 'disponibilite_pct', 'incidents', 'indisponible_secondes', 'etat'];
-    const lines = [header.join(',')];
-    report.rows.forEach((row) => {
-      const cells = [
-        row.service,
-        row.group || '',
-        row.availability.toFixed(3),
-        row.incidents || 0,
-        row.downtime || 0,
-        row.current || '',
-      ];
-      lines.push(cells.map((cell) => '"' + String(cell).replace(/"/g, '""') + '"').join(','));
-    });
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'proxydash-disponibilite-' + report.month + '.csv';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(link.href);
-    toast('ok', 'Export CSV', report.rows.length + ' services exportes');
+    const field = $('#report-month');
+    const month = field && field.value ? field.value : currentMonth();
+    window.location.href = '/api/report.csv?month=' + encodeURIComponent(month);
   }
 
   /* ---------------- boot ---------------- */
@@ -2015,15 +2420,15 @@
     }
     const monthInput = $('#report-month');
     if (monthInput && !monthInput.value) monthInput.value = currentMonth();
-    fetch('/api/config')
+    apiFetch('/api/config')
       .then((answer) => answer.json())
       .then((config) => {
-        state.configWritable = Boolean(config.writable);
-        state.configPath = config.path || '';
+        state.configWritable = Boolean(config && config.writable);
+        state.configPath = (config && config.path) || '';
         renderNav();
       })
       .catch(() => {});
-    fetch('/api/config/services')
+    apiFetch('/api/config/services')
       .then((answer) => answer.json())
       .then((services) => {
         state.configServices = Array.isArray(services) ? services : [];
