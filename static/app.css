@@ -1,3 +1,9 @@
+/* L attribut hidden doit toujours l'emporter : une regle .card ou .view
+   qui fixe display le neutraliserait sinon. */
+[hidden] {
+  display: none !important;
+}
+
 :root {
   --bg: #070a11;
   --bg-2: #0b1020;

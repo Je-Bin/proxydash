@@ -41,6 +41,38 @@ pub struct ClusterStatus {
     pub kind: Option<String>,
 }
 
+impl ClusterStatus {
+    /// Lit les deux formes de /cluster/status.
+    ///
+    /// Les versions recentes de Proxmox renvoient une entree par noeud dans
+    /// un tableau, les anciennes un objet unique. Deserialiser le tableau
+    /// directement echouerait : serde y chercherait les champs de la
+    /// structure et trouverait une liste de noeuds.
+    pub fn from_value(raw: &serde_json::Value) -> Self {
+        if let Some(liste) = raw.as_array() {
+            let nom = liste
+                .iter()
+                .find(|noeud| noeud.get("type").and_then(|v| v.as_str()) == Some("cluster"))
+                .and_then(|noeud| noeud.get("name").and_then(|v| v.as_str()))
+                .or_else(|| {
+                    liste
+                        .iter()
+                        .find_map(|noeud| noeud.get("name").and_then(|v| v.as_str()))
+                })
+                .map(str::to_string);
+            return ClusterStatus {
+                name: nom,
+                version: None,
+                quorum: None,
+                nodes: Some(liste.len() as u64),
+                clusterid: None,
+                kind: Some("cluster".to_string()),
+            };
+        }
+        serde_json::from_value(raw.clone()).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct ClusterResource {
     #[serde(default)]
@@ -326,6 +358,31 @@ mod tests {
         let json = r#"{"id": "lxc/101", "type": "lxc", "template": true}"#;
         let ressource: ClusterResource = serde_json::from_str(json).unwrap();
         assert_eq!(ressource.template, Some(true));
+    }
+
+    #[test]
+    fn un_cluster_sous_forme_de_liste_est_lu() {
+        let brut = serde_json::json!([
+            {"local": 1, "level": "", "nodeid": 0, "id": "node/ProxMox",
+             "cluster-id": "oxa4vnyshrnb3kjdqvqz", "online": 1, "name": "ProxMox",
+             "type": "node", "ip": "192.168.1.2"}
+        ]);
+        let statut = ClusterStatus::from_value(&brut);
+        assert_eq!(statut.name.as_deref(), Some("ProxMox"));
+        assert_eq!(statut.nodes, Some(1));
+    }
+
+    #[test]
+    fn un_cluster_sous_forme_d_objet_est_lu() {
+        let brut = serde_json::json!({
+            "type": "cluster", "id": "cluster", "name": "ProxMox",
+            "nodes": 2, "quorum": 1, "version": 3, "clusterid": 7
+        });
+        let statut = ClusterStatus::from_value(&brut);
+        assert_eq!(statut.name.as_deref(), Some("ProxMox"));
+        assert_eq!(statut.nodes, Some(2));
+        assert_eq!(statut.quorum, Some(1));
+        assert_eq!(statut.version, Some(3));
     }
 
     #[test]

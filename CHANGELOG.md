@@ -2,6 +2,22 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.2 - 19 decembre 2026
+
+### Correction
+
+- `/cluster/status` est lu dans les deux formes renvoyees par Proxmox : une
+  entree par noeud sur les versions recentes, un objet unique sur les
+  anciennes. La deserialisation directe du tableau echouait, et la vue
+  Proxmox VE du tableau de bord annoncait une connexion impossible alors
+  que la connexion etait etablie.
+- Le nom du cluster et le nombre de noeuds alimentent l interface : le
+  cluster, ses noeuds et ses machines s'affichent de nouveau.
+- Deux tests couvrent les deux formes de la reponse.
+- La banniere « Configurer Proxmox » restait affichee alors que la connexion
+  etait etablie : la regle .card qui fixe display l'emportait sur
+  l'attribut hidden du navigateur. Une regle [hidden] le rend prioritaire.
+
 ## 1.0.1 - 19 decembre 2026
 
 ### Connexion a Proxmox VE

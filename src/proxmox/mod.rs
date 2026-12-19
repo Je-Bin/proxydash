@@ -40,7 +40,11 @@ impl Backend {
 
     pub async fn cluster_status(&self) -> Result<ClusterStatus, AppError> {
         match self {
-            Self::Live(c) => c.get_data("/cluster/status").await,
+            Self::Live(c) => {
+                // L'API renvoie soit un objet, soit une entree par noeud.
+                let brut: serde_json::Value = c.get_data("/cluster/status").await?;
+                Ok(ClusterStatus::from_value(&brut))
+            }
             Self::Demo(d) => Ok(d.cluster_status()),
             Self::Unavailable => Ok(ClusterStatus::default()),
         }
