@@ -142,6 +142,7 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             version_path: None,
             version_header: None,
             update_path: None,
+            proxmox_guest: None,
             ha_url: None,
             ha_token: None,
             target,
