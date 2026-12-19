@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use serde::Serialize;
 use tokio::sync::{broadcast, RwLock};
 
@@ -98,6 +98,24 @@ pub enum ServerEvent {
         services: usize,
         ts: i64,
     },
+}
+
+/// Format a duration in a readable way.
+pub fn human_duration(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 60 {
+        return format!("{} s", seconds);
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("{} min", minutes);
+    }
+    let hours = minutes / 60;
+    let rest = minutes % 60;
+    if hours < 24 {
+        return format!("{} h {:02}", hours, rest);
+    }
+    format!("{} j {:02} h", hours / 24, hours % 24)
 }
 
 impl AppState {
@@ -221,6 +239,67 @@ impl AppState {
                 }
                 Err(e) => tracing::error!("configuration reload failed: {e}"),
             }
+        }
+    }
+
+    /// Send a daily summary of the outages through the webhook.
+    pub async fn spawn_summary(self) {
+        let mut ticker = tokio::time::interval(Duration::from_secs(60));
+        let mut last_sent: Option<String> = None;
+        loop {
+            ticker.tick().await;
+
+            let config = { self.config.read().await.notify.clone() };
+            if !config.enabled || config.url.trim().is_empty() {
+                continue;
+            }
+
+            let now = chrono::Local::now();
+            if now.hour() != config.summary_hour.min(23) {
+                continue;
+            }
+            let day = now.format("%Y-%m-%d").to_string();
+            if last_sent.as_deref() == Some(day.as_str()) {
+                continue;
+            }
+            last_sent = Some(day);
+
+            let since = now - chrono::Duration::hours(24);
+            let incidents = { self.incidents.read().await.clone() };
+            let services = { self.services.read().await.clone() };
+            let recent: Vec<&crate::state::Incident> = incidents
+                .iter()
+                .filter(|incident| incident.start >= since.timestamp())
+                .collect();
+
+            let mut lines = vec![format!(
+                "{} service(s) surveilles sur les dernieres 24 h.",
+                services.len()
+            )];
+            if recent.is_empty() {
+                lines.push("Aucune panne.".to_string());
+            } else {
+                for incident in &recent {
+                    let duration = incident.duration.unwrap_or_else(|| {
+                        chrono::Local::now().timestamp() - incident.start
+                    });
+                    lines.push(format!(
+                        "{} : hors ligne pendant {}",
+                        incident.service,
+                        human_duration(duration)
+                    ));
+                }
+            }
+
+            crate::notify::send(
+                &self.http,
+                &config,
+                "resume",
+                "up",
+                "Resume Proxydash",
+                &lines.join("\n"),
+            )
+            .await;
         }
     }
 
