@@ -18,6 +18,8 @@ Toutes les changements importants de Proxydash sont notes dans ce fichier.
   ou Docker, l'arret se terminait par un signal de destruction.
 - La fermeture est bornee a huit secondes, et le flux SSE se referme de
   lui-meme au bout de dix minutes.
+- Le manifeste de l'application est desormais servi : le navigateur ne
+  signale plus une ressource manquante dans sa console.
 
 ### Documentation
 

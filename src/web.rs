@@ -9,6 +9,7 @@ const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_CSS: &str = include_str!("../static/app.css");
 const APP_JS: &str = include_str!("../static/app.js");
 const FAVICON: &str = include_str!("../static/favicon.svg");
+const MANIFEST: &str = include_str!("../static/manifest.webmanifest");
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -18,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/app.css", get(css))
         .route("/app.js", get(js))
         .route("/favicon.svg", get(favicon))
+        .route("/manifest.webmanifest", get(manifest))
 }
 
 async fn index() -> Response {
@@ -50,6 +52,17 @@ async fn js() -> Response {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         APP_JS,
+    )
+        .into_response()
+}
+
+async fn manifest() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/manifest+json"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        MANIFEST,
     )
         .into_response()
 }
