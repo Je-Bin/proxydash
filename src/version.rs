@@ -286,18 +286,21 @@ pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<Stri
 /// retires pour ne garder que le numero de version.
 pub fn clean_version(value: &str) -> String {
     let trimmed = value.trim();
-    let without_prefix = trimmed
-        .strip_prefix("version/")
-        .or_else(|| trimmed.strip_prefix("Version/"))
-        .unwrap_or(trimmed);
-    let without_v = without_prefix
+    let without_prefix = strip_prefix_ignore_case(trimmed, "version/").unwrap_or(trimmed);
+    // Le "v" n'est retire que s'il precede un chiffre : un nom comme
+    // "vaultwarden" ne doit pas etre mutile.
+    let without_v = match without_prefix
         .strip_prefix('v')
         .or_else(|| without_prefix.strip_prefix('V'))
-        .unwrap_or(without_prefix);
+    {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => rest,
+        _ => without_prefix,
+    };
     without_v.to_string()
 }
 
-/// Compare deux versions et indique si la seconde est plus recente.
+/// Compare deux versions et indique si la premiere est plus recente que
+/// la seconde.
 ///
 /// La comparaison porte sur les suites de nombres, les chaines et les
 /// separateurs etant ignores : "v35.0.4" et "35.0.4" sont egaux, et
@@ -327,14 +330,25 @@ fn numeric_parts(value: &str) -> Vec<u64> {
         if character.is_ascii_digit() {
             current.push(character);
         } else if !current.is_empty() {
-            parts.push(current.parse().unwrap_or(0));
+            push_number(&mut parts, &current);
             current.clear();
         }
     }
     if !current.is_empty() {
-        parts.push(current.parse().unwrap_or(0));
+        push_number(&mut parts, &current);
     }
     parts
+}
+
+/// Ajoute un nombre a une suite de versions.
+///
+/// Un nombre trop grand pour la machine est ignore plutot que lu comme
+/// zero : une version absurde rend la comparaison sans reponse, elle ne
+/// doit pas faire passer une version recente pour une ancienne.
+fn push_number(parts: &mut Vec<u64>, text: &str) {
+    if let Ok(number) = text.parse::<u64>() {
+        parts.push(number);
+    }
 }
 
 /// Caracteres acceptes dans une version.
@@ -365,6 +379,50 @@ pub fn looks_like_version(value: &str) -> bool {
     }
 }
 
+/// Cherche un motif sans tenir compte de la casse, en conservant la
+/// position dans le texte d'origine.
+///
+/// La mise en minuscules peut changer la taille d'un texte : les
+/// positions trouvees ne correspondraient plus au texte initial et le
+/// decoupage paniquerait sur une frontiere de caractere.
+pub(crate) fn find_ignore_case(text: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let haystack = text.as_bytes();
+    let pattern = needle.as_bytes();
+    if pattern.len() > haystack.len() {
+        return None;
+    }
+    for start in 0..=(haystack.len() - pattern.len()) {
+        if !text.is_char_boundary(start) {
+            continue;
+        }
+        if !haystack[start].eq_ignore_ascii_case(&pattern[0]) {
+            continue;
+        }
+        let window = &haystack[start..start + pattern.len()];
+        if window
+            .iter()
+            .zip(pattern)
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+        {
+            return Some(start);
+        }
+    }
+    None
+}
+
+/// Retire un prefixe en ignorant la casse.
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        Some(&text[prefix.len()..])
+    } else {
+        None
+    }
+}
+
 /// Extrait un mot apres un separateur, comme ": " ou "=".
 fn token_after(text: &str) -> Option<String> {
     let trimmed = text.trim_start();
@@ -383,9 +441,8 @@ fn token_after(text: &str) -> Option<String> {
 
 /// Cherche une occurrence du mot version precedee d'un separateur.
 fn find_after_keyword(text: &str, keyword: &str) -> Option<String> {
-    let lowered = text.to_lowercase();
     let mut start = 0usize;
-    while let Some(position) = lowered[start..].find(keyword) {
+    while let Some(position) = find_ignore_case(&text[start..], keyword) {
         let absolute = start + position;
         let before = text[..absolute].chars().next_back();
         let boundary = before.map(|c| !c.is_ascii_alphanumeric()).unwrap_or(true);
@@ -425,23 +482,22 @@ pub fn extract_version_from_text(body: &str) -> Option<String> {
     let body = body.as_str();
 
     // Balise meta de type <meta name="version" content="1.2.3">.
-    let lowered = body.to_lowercase();
-    if let Some(position) = lowered.find("name=\"version\"") {
+    if let Some(position) = find_ignore_case(body, "name=\"version\"") {
         let rest = &body[position..];
-        if let Some(content) = rest.find("content=") {
+        if let Some(content) = find_ignore_case(rest, "content=") {
             if let Some(token) = token_after(&rest[content + 8..]) {
-                return Some(token);
+                return Some(clean_version(&token));
             }
         }
     }
 
     // Balise meta dans l'autre ordre : <meta content="1.2.3" name="version">.
-    if let Some(position) = lowered.find("content=") {
+    if let Some(position) = find_ignore_case(body, "content=") {
         let rest = &body[position + 8..];
-        if let Some(name) = rest.find("name=\"version\"") {
+        if let Some(name) = find_ignore_case(rest, "name=\"version\"") {
             if let Some(value) = rest[..name].find('"') {
                 if let Some(token) = token_after(&rest[value + 1..]) {
-                    return Some(token);
+                    return Some(clean_version(&token));
                 }
             }
         }
@@ -474,12 +530,18 @@ fn find_asset_version(body: &str) -> Option<String> {
     let mut search = body;
     while let Some(position) = search.find('?') {
         let rest = &search[position + 1..];
-        let token: String = rest
+        // La version suit le parametre directement, "?v2.19.2", ou son
+        // nom, "?v=2.19.2".
+        let candidate = rest
+            .strip_prefix('v')
+            .and_then(|rest| rest.strip_prefix('='))
+            .unwrap_or(rest);
+        let token: String = candidate
             .chars()
             .take_while(|character| is_version_char(*character))
             .collect();
         if looks_like_version(&token) {
-            return Some(token.trim_start_matches(['v', 'V']).to_string());
+            return Some(clean_version(&token));
         }
         search = &rest[1..];
     }
@@ -497,15 +559,29 @@ pub async fn detect(
     html_body: Option<&str>,
 ) -> VersionInfo {
     let mut info = VersionInfo::default();
+    // Les sondes doivent respecter le delai configure par l'utilisateur.
+    let timeout = Duration::from_millis(cfg.timeout_ms.max(500));
 
     // 1. Source explicite de la configuration.
     if let Some(url) = &cfg.version_url {
-        if let Some((version, update)) =
-            fetch_json_version(client, url, cfg.version_path.as_deref(), cfg.version_header.as_deref())
-                .await
-        {
-            info.version = version;
-            info.source = Some("configuration".to_string());
+        let found = tokio::time::timeout(
+            timeout,
+            fetch_json_version(
+                client,
+                url,
+                cfg.version_path.as_deref(),
+                cfg.update_path.as_deref(),
+                cfg.version_header.as_deref(),
+            ),
+        )
+        .await
+        .ok()
+        .flatten();
+        if let Some((version, update)) = found {
+            if let Some(version) = version {
+                info.version = Some(version);
+                info.source = Some("configuration".to_string());
+            }
             if let Some(flag) = update {
                 info.update_available = Some(flag);
             }
@@ -520,20 +596,41 @@ pub async fn detect(
                 .clone()
                 .or_else(|| cfg.target.clone())
                 .unwrap_or_default();
-            for probe in family.probes {
-                let url = format!("{}{}", base.trim_end_matches('/'), probe.path);
-                let found = match probe.json_path {
-                    Some(path) => {
-                        fetch_json_version(client, &url, Some(path), cfg.version_header.as_deref())
-                            .await
-                            .and_then(|(version, _)| version)
+            if !base.is_empty() {
+                for probe in family.probes {
+                    let url = format!("{}{}", base.trim_end_matches('/'), probe.path);
+                    let found = match probe.json_path {
+                        Some(path) => tokio::time::timeout(
+                            timeout,
+                            fetch_json_version(
+                                client,
+                                &url,
+                                Some(path),
+                                cfg.update_path.as_deref(),
+                                cfg.version_header.as_deref(),
+                            ),
+                        )
+                        .await
+                        .ok()
+                        .flatten(),
+                        None => match tokio::time::timeout(
+                            timeout,
+                            fetch_text_version(client, &url, cfg.version_header.as_deref()),
+                        )
+                        .await
+                        {
+                            Ok(value) => value.map(|version| (Some(version), None)),
+                            Err(_) => None,
+                        },
+                    };
+                    if let Some((Some(version), update)) = found {
+                        info.version = Some(version);
+                        info.source = Some(format!("api{}", probe.path));
+                        if let Some(flag) = update {
+                            info.update_available = Some(flag);
+                        }
+                        break;
                     }
-                    None => fetch_text_version(client, &url, cfg.version_header.as_deref()).await,
-                };
-                if let Some(version) = found {
-                    info.version = Some(version);
-                    info.source = Some(format!("api{}", probe.path));
-                    break;
                 }
             }
         }
@@ -554,15 +651,28 @@ pub async fn detect(
 
     // 4. Comparaison avec la derniere version publiee.
     if let Some(repo) = repo_for(&cfg.name) {
-        if let Some(latest) = latest_release(client, repo).await {
+        // La version publiee est toujours lue avec le client strict :
+        // elle ne doit pas dependre du certificat d'une application.
+        if let Some(latest) = latest_release(crate::services::strict_client(), repo).await {
             info.latest = Some(latest.clone());
-            if let Some(version) = &info.version {
-                info.update_available = is_newer(&latest, version);
-            }
+            info.update_available =
+                resolve_update(info.update_available, &latest, info.version.as_deref());
         }
     }
 
     info
+}
+
+/// Combine le flag annonce par l'application et la comparaison avec
+/// l'amont.
+///
+/// La comparaison n'ecrase le flag de l'application que lorsqu'elle est
+/// concluante : sinon elle ferait disparaitre une information utile.
+fn resolve_update(reported: Option<bool>, latest: &str, local: Option<&str>) -> Option<bool> {
+    match local {
+        Some(local) => is_newer(latest, local).or(reported),
+        None => reported,
+    }
 }
 
 /// Lit la version dans une reponse JSON.
@@ -573,13 +683,19 @@ async fn fetch_json_version(
     client: &reqwest::Client,
     url: &str,
     path: Option<&str>,
+    update_path: Option<&str>,
     header: Option<&str>,
 ) -> Option<(Option<String>, Option<bool>)> {
     let mut request = client.get(url);
     if let Some((name, value)) = header.and_then(|header| header.split_once(':')) {
         request = request.header(name.trim(), value.trim());
     }
-    let payload = request.send().await.ok()?.json::<serde_json::Value>().await.ok()?;
+    let response = request.send().await.ok()?;
+    // Une page d'erreur ne contient pas la version de l'application.
+    if !response.status().is_success() {
+        return None;
+    }
+    let payload = response.json::<serde_json::Value>().await.ok()?;
     let version = match path {
         Some(path) => crate::services::extract_json_path(&payload, path),
         None => crate::services::extract_version(&payload, None),
@@ -587,7 +703,7 @@ async fn fetch_json_version(
     let version = version
         .map(|value| clean_version(&value))
         .filter(|value| looks_like_version(&value));
-    let update = crate::services::extract_update(&payload, None);
+    let update = crate::services::extract_update(&payload, update_path);
     Some((version, update))
 }
 
@@ -631,7 +747,8 @@ pub async fn detect_with_html(
         None
     } else {
         match tokio::time::timeout(timeout, client.get(&base).send()).await {
-            Ok(Ok(response)) => response.text().await.ok(),
+            // Une page d'erreur ne doit pas fournir une fausse version.
+            Ok(Ok(response)) if response.status().is_success() => response.text().await.ok(),
             _ => None,
         }
     };
@@ -654,6 +771,15 @@ mod tests {
         assert_eq!(is_newer("35.0.4", "35.0.5"), Some(false));
         assert_eq!(is_newer("2026.11.1", "2026.8"), Some(true));
         assert_eq!(is_newer("abc", "1.0"), None);
+    }
+
+    #[test]
+    fn compare_versions_with_a_prefix() {
+        // Le prefixe "v" ne change pas la comparaison.
+        assert_eq!(is_newer("v0.29.8", "0.29.8"), Some(false));
+        assert_eq!(is_newer("0.29.8", "v0.29.8"), Some(false));
+        assert_eq!(is_newer("v0.29.9", "0.29.8"), Some(true));
+        assert_eq!(is_newer("v1.2.3", "v1.2.4"), Some(false));
     }
 
     #[test]
@@ -717,5 +843,53 @@ mod tests {
     fn find_family() {
         assert_eq!(family_for("Jellyfin").and_then(|f| f.repo), Some("jellyfin/jellyfin"));
         assert!(family_for("App inconnue").is_none());
+    }
+
+    #[test]
+    fn clean_version_keeps_words() {
+        assert_eq!(clean_version("vaultwarden"), "vaultwarden");
+        assert_eq!(clean_version("VERSION/1.2.3"), "1.2.3");
+        assert_eq!(clean_version("v1.2.3"), "1.2.3");
+    }
+
+    #[test]
+    fn extract_meta_tag_with_prefix() {
+        let body = "<meta name=\"version\" content=\"v3.2.1\">";
+        assert_eq!(extract_version_from_text(body).as_deref(), Some("3.2.1"));
+    }
+
+    #[test]
+    fn extract_version_survives_a_size_change() {
+        // La mise en minuscules de ces caracteres change la taille du
+        // texte : les positions doivent rester celles du texte d'origine.
+        let body = "\u{1E9E}\u{20AC}version: 1.2.3";
+        assert_eq!(extract_version_from_text(body).as_deref(), Some("1.2.3"));
+    }
+
+    #[test]
+    fn find_ignore_case_keeps_the_original_position() {
+        let text = "Abc\u{1E9E}\u{20AC}Version";
+        let position = find_ignore_case(text, "version").unwrap();
+        assert_eq!(&text[position..], "Version");
+    }
+
+    #[test]
+    fn extract_from_asset_parameter() {
+        let body = "<link href=\"/app.css?v=2.19.2\" rel=\"stylesheet\">";
+        assert_eq!(extract_version_from_text(body).as_deref(), Some("2.19.2"));
+    }
+
+    #[test]
+    fn huge_numbers_are_not_read_as_zero() {
+        assert_eq!(is_newer("99999999999999999999", "1"), None);
+    }
+
+    #[test]
+    fn update_flag_survives_an_inconclusive_comparison() {
+        assert_eq!(resolve_update(Some(true), "2.0", Some("1.0")), Some(true));
+        assert_eq!(resolve_update(Some(true), "inconnu", Some("1.0")), Some(true));
+        assert_eq!(resolve_update(None, "2.0", Some("1.0")), Some(true));
+        assert_eq!(resolve_update(None, "1.0", Some("1.0")), Some(false));
+        assert_eq!(resolve_update(None, "2.0", None), None);
     }
 }
