@@ -209,6 +209,10 @@ pub struct ServiceConfig {
     /// default.
     #[serde(default)]
     pub update_path: Option<String>,
+    /// Name of the virtual machine or container hosting this application, for
+    /// example "maison-lxc". The tile then offers to reboot it.
+    #[serde(default)]
+    pub proxmox_guest: Option<String>,
     /// Base URL of a Home Assistant instance, for example
     /// "http://homeassistant.lan:8123". The dashboard then counts the objects
     /// in trouble and shows it on the tile.
@@ -246,6 +250,7 @@ impl Default for ServiceConfig {
             version_path: None,
             version_header: None,
             update_path: None,
+            proxmox_guest: None,
             ha_url: None,
             ha_token: None,
             target: None,
@@ -357,6 +362,7 @@ impl CheckConfig {
             version_path: None,
             version_header: None,
             update_path: None,
+            proxmox_guest: None,
             ha_url: None,
             ha_token: None,
             target: Some(target),
