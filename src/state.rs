@@ -37,6 +37,9 @@ pub struct AppState {
     /// History of the outages, one entry per incident.
     pub incidents: Arc<RwLock<Vec<Incident>>>,
     pub http: reqwest::Client,
+    /// Client qui accepte les certificats auto-signes, reserve aux
+    /// applications qui en utilisent.
+    pub http_insecure: reqwest::Client,
     pub events: broadcast::Sender<ServerEvent>,
     pub started_at: DateTime<Utc>,
     config_stamp: Arc<Mutex<Option<SystemTime>>>,
@@ -137,7 +140,18 @@ impl AppState {
             .map(ServiceState::from_config)
             .collect::<Vec<_>>();
 
-        let http = reqwest::Client::builder()
+        // Deux clients : l'un verifie les certificats (par defaut),
+        // l'autre les accepte pour les applications a certificat
+        // auto-signe. Le client strict est utilise par defaut : il emporte
+        // les cles d'API et les jetons, qui ne doivent pas circuler en
+        // clair vers un intrus.
+        let strict = reqwest::Client::builder()
+            .danger_accept_invalid_certs(false)
+            .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
+        let permissive = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
             .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(15))
@@ -160,7 +174,8 @@ impl AppState {
             guest_states: Arc::new(RwLock::new(HashMap::new())),
             icons: crate::icon::IconCache::new(),
             incidents: Arc::new(RwLock::new(Vec::new())),
-            http,
+            http: strict,
+            http_insecure: permissive,
             events,
             started_at: Utc::now(),
             config_stamp: Arc::new(Mutex::new(stamp)),
@@ -206,6 +221,43 @@ impl AppState {
             .and_then(|guard| guard.clone())
     }
 
+    /// Relit le fichier de configuration et applique les changements.
+    ///
+    /// Le backend Proxmox est reconstruit : ajouter une section [proxmox]
+    /// dans le fichier suffit ainsi, sans redemarrage.
+    pub async fn reload_from_disk(&self) -> Result<(), crate::error::AppError> {
+        let path = { self.config.read().await.source_path.clone() };
+        let Some(path) = path else {
+            return Err(crate::error::AppError::BadRequest(
+                "configuration sans fichier".to_string(),
+            ));
+        };
+        let config = crate::config::Config::from_file(&path)
+            .map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
+        self.apply_config(std::sync::Arc::new(config)).await;
+        self.rebuild_backend().await;
+        Ok(())
+    }
+
+    /// Reconstruit le backend Proxmox a partir de la configuration.
+    pub async fn rebuild_backend(&self) {
+        let config = { self.config.read().await.clone() };
+        let backend = if config.proxmox.demo {
+            crate::proxmox::Backend::demo()
+        } else if config.proxmox.endpoint.trim().is_empty() {
+            crate::proxmox::Backend::unavailable()
+        } else {
+            match crate::proxmox::client::ProxmoxClient::new(&config.proxmox) {
+                Ok(client) => crate::proxmox::Backend::Live(client),
+                Err(failure) => {
+                    tracing::warn!("cluster Proxmox indisponible: {failure}");
+                    crate::proxmox::Backend::unavailable()
+                }
+            }
+        };
+        self.set_backend(backend);
+    }
+
     /// Apply a new configuration, keeping the history of the services that stay.
     pub async fn apply_config(&self, config: Arc<Config>) {
         let mut configs = config.services.clone();
@@ -244,6 +296,7 @@ impl AppState {
         }
 
         *self.config.write().await = config.as_ref().clone();
+        self.rebuild_backend().await;
     }
 
     /// Reload the configuration file when it changes on disk.

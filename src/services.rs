@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use chrono::Datelike;
 use serde::Serialize;
 
 use crate::config::{ServiceConfig, WidgetConfig};
@@ -9,11 +11,122 @@ use crate::state::{AppState, ServerEvent};
 /// Seven days of five minute buckets.
 pub const MAX_BUCKETS: usize = 2016;
 
+/// Number of redirections a probe is allowed to follow.
+const MAX_REDIRECTS: usize = 3;
+
+/// Build a client for the probes.
+///
+/// The probes do not follow the redirections by themselves : the probe
+/// follows them one by one, with a bounded count.
+fn build_probe_client(insecure: bool) -> reqwest::Client {
+    reqwest::Client::builder()
+        .danger_accept_invalid_certs(insecure)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_default()
+}
+
+/// Strict client, used by default: the certificates are verified.
+///
+/// The dashboard carries API keys, they must not travel in clear.
+pub(crate) fn strict_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+/// Strict client used by the probes.
+fn strict_probe_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| build_probe_client(false))
+}
+
+/// Client used by the probes for an application that accepts a self
+/// signed certificate.
+fn insecure_probe_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| build_probe_client(true))
+}
+
+/// Client used to probe an application.
+///
+/// The strict client is the default; the permissive one is only used
+/// when the application explicitly accepts a self signed certificate.
+fn probe_client(cfg: &ServiceConfig) -> &'static reqwest::Client {
+    if cfg.verify_tls == Some(false) {
+        insecure_probe_client()
+    } else {
+        strict_probe_client()
+    }
+}
+
+/// Client used to read the data of an application.
+///
+/// The strict client is the default; the permissive one is only used
+/// when the application explicitly accepts a self signed certificate.
+fn client_for<'a>(state: &'a AppState, cfg: &ServiceConfig) -> &'a reqwest::Client {
+    if cfg.verify_tls == Some(false) {
+        &state.http_insecure
+    } else {
+        &state.http
+    }
+}
+
+/// Compute the next address to follow after a redirection.
+///
+/// Only web addresses are followed and their number is bounded : a
+/// service must not send the dashboard to a local file.
+fn redirect_target(current: &str, location: &str, redirects: usize) -> Option<String> {
+    if redirects >= MAX_REDIRECTS {
+        return None;
+    }
+    let next = reqwest::Url::parse(current).ok()?.join(location).ok()?;
+    if next.scheme() != "http" && next.scheme() != "https" {
+        return None;
+    }
+    Some(next.to_string())
+}
+
 pub fn now_ts() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Nettoie un message d'erreur avant de l'afficher ou de l'envoyer.
+///
+/// Les erreurs de reqwest contiennent l'URL complete : une cle d'API ou
+/// un jeton passes en parametre apparaitrait dans la reponse JSON
+/// envoyee au navigateur.
+pub(crate) fn sanitize_error(message: &str) -> String {
+    let mut cleaned = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(position) = rest.find("http://").or_else(|| rest.find("https://")) {
+        let (head, tail) = rest.split_at(position);
+        cleaned.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+            .unwrap_or(tail.len());
+        let url = &tail[..end];
+        let after_scheme = url.find("://").map(|index| index + 3).unwrap_or(0);
+        let host_end = url[after_scheme..]
+            .find('/')
+            .map(|index| after_scheme + index)
+            .unwrap_or(url.len());
+        cleaned.push_str(&url[..host_end]);
+        cleaned.push_str("/...");
+        rest = &tail[end..];
+    }
+    cleaned.push_str(rest);
+    cleaned.chars().take(240).collect()
 }
 
 /// A live value displayed on a tile.
@@ -58,7 +171,9 @@ pub struct ServiceState {
     pub uptime_pct: Option<f64>,
     pub message: Option<String>,
     pub last_check: Option<i64>,
-    pub history: Vec<f64>,
+    /// Recent probes, oldest first. A deque keeps the removal of the
+    /// oldest value cheap.
+    pub history: VecDeque<f64>,
     /// Availability buckets, five minutes each, seven days of history.
     /// They stay on the server: the heatmap is computed there and the
     /// browser only receives the finished grid.
@@ -113,7 +228,7 @@ impl ServiceState {
             uptime_pct: None,
             message: None,
             last_check: None,
-            history: Vec::new(),
+            history: VecDeque::new(),
             buckets: VecDeque::new(),
             ok_count: 0,
             total_count: 0,
@@ -131,48 +246,57 @@ impl ServiceState {
     }
 
     fn apply_probe(&mut self, outcome: Probe, limit: usize) -> bool {
-        // The very first check only counts when the service is already down:
-        // a service that answers on the first probe did not just recover.
-        let changed = if self.status == "pending" {
-            outcome.status == "down"
+        // Une sonde ignoree ne dit rien de l'etat du service : elle ne
+        // doit pas compter comme un echec dans la disponibilite.
+        let measured = outcome.status != "none";
+        let previous = self.status.clone();
+        // Le tout premier controle ne compte que si le service est deja
+        // tombe : un service qui repond a la premiere sonde ne vient pas
+        // de revenir. Un service ignore puis tombe est bien en panne.
+        let changed = if outcome.status == "down" {
+            previous != "down"
+        } else if outcome.status == "up" {
+            previous == "down"
         } else {
-            self.status != outcome.status && outcome.status != "none" && self.status != "none"
+            false
         };
         self.status = outcome.status;
         self.latency_ms = outcome.latency_ms;
         self.message = outcome.message;
         self.last_check = Some(now_ts());
-        self.total_count += 1;
-        if self.status == "up" {
-            self.ok_count += 1;
-        }
-        self.uptime_pct = Some(self.ok_count as f64 / self.total_count as f64 * 100.0);
-        let ok = self.status == "up";
-        self.history.push(if ok { 1.0 } else { 0.0 });
-        while self.history.len() > limit {
-            self.history.remove(0);
-        }
-
-        let bucket = now_ts() / 300 * 300;
-        let mut push = true;
-        if let Some(last) = self.buckets.back_mut() {
-            if last.ts == bucket {
-                last.total += 1;
-                if ok {
-                    last.ok += 1;
-                }
-                push = false;
+        if measured {
+            self.total_count += 1;
+            if self.status == "up" {
+                self.ok_count += 1;
             }
-        }
-        if push {
-            self.buckets.push_back(CheckBucket {
-                ts: bucket,
-                ok: if ok { 1 } else { 0 },
-                total: 1,
-            });
-        }
-        while self.buckets.len() > MAX_BUCKETS {
-            self.buckets.pop_front();
+            self.uptime_pct = Some(self.ok_count as f64 / self.total_count as f64 * 100.0);
+            let ok = self.status == "up";
+            self.history.push_back(if ok { 1.0 } else { 0.0 });
+            while self.history.len() > limit {
+                self.history.pop_front();
+            }
+
+            let bucket = now_ts() / 300 * 300;
+            let mut push = true;
+            if let Some(last) = self.buckets.back_mut() {
+                if last.ts == bucket {
+                    last.total += 1;
+                    if ok {
+                        last.ok += 1;
+                    }
+                    push = false;
+                }
+            }
+            if push {
+                self.buckets.push_back(CheckBucket {
+                    ts: bucket,
+                    ok: if ok { 1 } else { 0 },
+                    total: 1,
+                });
+            }
+            while self.buckets.len() > MAX_BUCKETS {
+                self.buckets.pop_front();
+            }
         }
         changed
     }
@@ -221,16 +345,43 @@ impl Probe {
 }
 
 /// Parse the round trip time out of a ping output.
+///
+/// Le separateur decimal depend de la locale du systeme : la virgule
+/// doit etre lue comme un point. Certaines versions de ping ecrivent
+/// "time<1ms" quand la reponse est trop rapide, et d'autres donnent la
+/// mesure en secondes.
 fn parse_ping_time(text: &str) -> Option<u64> {
-    let index = text.find("time=")? + 5;
-    let rest = &text[index..];
-    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
-    let value: f64 = rest[..end].parse().ok()?;
-    Some(value.round() as u64)
+    let index = text
+        .find("time=")
+        .map(|index| index + 5)
+        .or_else(|| text.find("time<").map(|index| index + 5))?;
+    let rest = text[index..].trim_start();
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))?;
+    let raw = &rest[..end];
+    if raw.is_empty() {
+        return None;
+    }
+    let value: f64 = raw.replace(',', ".").parse().ok()?;
+    let unit = rest[end..].trim_start();
+    let millis = if unit.starts_with('s') && !unit.starts_with("ms") {
+        value * 1000.0
+    } else {
+        value
+    };
+    Some(millis.round() as u64)
 }
 
 /// Measure the ICMP round trip time with the system ping.
 async fn icmp_ping(host: &str, timeout_ms: u64) -> Result<u64, String> {
+    if host.is_empty() {
+        return Err("cible manquante".to_string());
+    }
+    // Une cible qui commence par un tiret serait lue comme une option
+    // par la commande ping.
+    if host.starts_with('-') {
+        return Err("cible invalide".to_string());
+    }
+
     let mut command = tokio::process::Command::new("ping");
     command.arg("-c").arg("1");
     if cfg!(target_os = "macos") {
@@ -239,15 +390,21 @@ async fn icmp_ping(host: &str, timeout_ms: u64) -> Result<u64, String> {
         command.arg("-W").arg((timeout_ms / 1000).max(1).to_string());
     }
     command.arg(host);
+    // Sans cette option, un ping interrompu continue de tourner en fond.
+    command.kill_on_drop(true);
 
-    let output = command.output().await.map_err(|e| e.to_string())?;
+    let timeout = Duration::from_millis(timeout_ms.max(100));
+    let output = tokio::time::timeout(timeout, command.output())
+        .await
+        .map_err(|_| "timeout".to_string())?
+        .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&output.stdout);
     parse_ping_time(&text).ok_or_else(|| {
         let error = String::from_utf8_lossy(&output.stderr);
         if error.trim().is_empty() {
             "ping sans reponse".to_string()
         } else {
-            error.trim().chars().take(60).collect()
+            sanitize_error(&error.trim().chars().take(60).collect::<String>())
         }
     })
 }
@@ -261,9 +418,19 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
         "" | "none" => Probe::skipped(),
         "tcp" => {
             let (host, port) = match target.rsplit_once(':') {
-                Some((host, port)) => (host.to_string(), port.parse::<u16>().unwrap_or(0)),
+                Some((host, port)) => {
+                    // Les adresses IPv6 sont ecrites entre crochets.
+                    let host = host.trim_start_matches('[').trim_end_matches(']');
+                    (host.to_string(), port.parse::<u16>().unwrap_or(0))
+                }
                 None => (target.clone(), 0),
             };
+            if host.is_empty() {
+                return Probe::down("cible manquante");
+            }
+            if port == 0 {
+                return Probe::down("port manquant");
+            }
             let started = Instant::now();
             match tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host.clone(), port))).await
             {
@@ -294,33 +461,79 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
             }
         }
         "http" | "https" => {
-            let started = Instant::now();
-            let mut request = client.get(&target);
-            if let Some(credentials) = &cfg.auth {
-                request = request.header(
-                    reqwest::header::AUTHORIZATION,
-                    crate::util::basic_auth_value(credentials),
-                );
+            // Sans cible explicite, la sonde vise l'URL du service : une
+            // cible vide ferait echouer toutes les sondes.
+            let target = if target.is_empty() {
+                cfg.url.clone().unwrap_or_default()
+            } else {
+                target
+            };
+            if target.is_empty() {
+                return Probe::down("aucune cible configuree");
             }
-            match tokio::time::timeout(timeout, request.send()).await {
-                Ok(Ok(response)) => {
-                    let code = response.status().as_u16();
-                    let latency = started.elapsed().as_millis() as u64;
-                    let expected = cfg.expect_status.unwrap_or(200);
-                    if code == 401 || code == 403 {
-                        Probe::protected(latency)
-                    } else if code == expected {
-                        Probe::up(latency)
-                    } else {
-                        Probe {
-                            status: "down".to_string(),
-                            latency_ms: Some(latency),
-                            message: Some(format!("HTTP {code} instead of {expected}")),
-                        }
+            let started = Instant::now();
+            let mut address = target;
+            let mut redirects = 0usize;
+            // Les redirections sont suivies a la main : le client ne les
+            // suit pas, la sonde compte les sauts et les limite. Le
+            // delai d'attente couvre chaque requete, la derniere
+            // comprise.
+            let response = loop {
+                let mut request = client.get(&address);
+                if let Some(credentials) = &cfg.auth {
+                    request = request.header(
+                        reqwest::header::AUTHORIZATION,
+                        crate::util::basic_auth_value(credentials),
+                    );
+                }
+                let response = match tokio::time::timeout(timeout, request.send()).await {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(e)) => return Probe::down(sanitize_error(&e.to_string())),
+                    Err(_) => return Probe::down("timeout"),
+                };
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .map(|value| value.to_string());
+                let next = match location {
+                    Some(location) if response.status().is_redirection() => {
+                        redirect_target(&address, &location, redirects)
+                    }
+                    _ => None,
+                };
+                match next {
+                    Some(next) => {
+                        redirects += 1;
+                        address = next;
+                    }
+                    None => break response,
+                }
+            };
+            let code = response.status().as_u16();
+            let latency = started.elapsed().as_millis() as u64;
+            if code == 401 || code == 403 {
+                Probe::protected(latency)
+            } else if let Some(expected) = cfg.expect_status {
+                if code == expected {
+                    Probe::up(latency)
+                } else {
+                    Probe {
+                        status: "down".to_string(),
+                        latency_ms: Some(latency),
+                        message: Some(format!("HTTP {code} instead of {expected}")),
                     }
                 }
-                Ok(Err(e)) => Probe::down(e.to_string()),
-                Err(_) => Probe::down("timeout"),
+            } else if (200..300).contains(&code) {
+                // Sans code attendu, toute reponse 2xx prouve que
+                // l'application repond.
+                Probe::up(latency)
+            } else {
+                Probe {
+                    status: "down".to_string(),
+                    latency_ms: Some(latency),
+                    message: Some(format!("HTTP {code}")),
+                }
             }
         }
         other => Probe::down(format!("unsupported check kind: {other}")),
@@ -407,7 +620,7 @@ async fn fetch_widget(
             }
             let body = match response.text().await {
                 Ok(body) => body,
-                Err(e) => return (None, Some(e.to_string())),
+                Err(e) => return (None, Some(sanitize_error(&e.to_string()))),
             };
             match serde_json::from_str::<serde_json::Value>(&body) {
                 Ok(payload) => {
@@ -432,7 +645,7 @@ async fn fetch_widget(
                 }
             }
         }
-        Ok(Err(e)) => (None, Some(e.to_string())),
+        Ok(Err(e)) => (None, Some(sanitize_error(&e.to_string()))),
         Err(_) => (None, Some("timeout".to_string())),
     }
 }
@@ -489,22 +702,26 @@ pub fn extract_version(payload: &serde_json::Value, path: Option<&str>) -> Optio
 /// Extract the "an update is available" flag from an application answer.
 pub fn extract_update(payload: &serde_json::Value, path: Option<&str>) -> Option<bool> {
     if let Some(path) = path {
-        return extract_json_path(payload, path).and_then(|value| match value.to_lowercase().as_str() {
-            "true" => Some(true),
-            "false" => Some(false),
-            _ => None,
-        });
+        return extract_json_path(payload, path).and_then(|value| parse_flag(&value));
     }
     for candidate in UPDATE_PATHS {
         if let Some(value) = extract_json_path(payload, candidate) {
-            return match value.to_lowercase().as_str() {
-                "true" => Some(true),
-                "false" => Some(false),
-                _ => None,
-            };
+            // Un candidat vide ne doit pas masquer les suivants.
+            if let Some(flag) = parse_flag(&value) {
+                return Some(flag);
+            }
         }
     }
     None
+}
+
+/// Lit un booleen ecrit sous differentes formes.
+fn parse_flag(value: &str) -> Option<bool> {
+    match value.trim().to_lowercase().as_str() {
+        "true" | "1" | "yes" | "oui" => Some(true),
+        "false" | "0" | "no" | "non" => Some(false),
+        _ => None,
+    }
 }
 
 /// Count the Home Assistant objects that are in trouble.
@@ -591,18 +808,35 @@ pub fn heatmap_grid(buckets: &VecDeque<CheckBucket>, hours: usize) -> Vec<Vec<Op
         .collect()
 }
 
+/// Analyse un mois ecrit "AAAA-MM".
+///
+/// Un mois illisible ou hors bornes retombe sur le mois courant : un
+/// rapport porte sur 1970 ne voudrait rien dire.
+fn parse_month(month: &str) -> (i32, u32) {
+    let now = chrono::Local::now();
+    let current = (now.year(), now.month());
+    let trimmed = month.trim();
+    let Some((year, number)) = trimmed.split_once('-') else {
+        return current;
+    };
+    let Ok(year) = year.parse::<i32>() else {
+        return current;
+    };
+    let Ok(number) = number.parse::<u32>() else {
+        return current;
+    };
+    if !(1..=12).contains(&number) {
+        return current;
+    }
+    (year, number)
+}
+
 /// Calcule le rapport de disponibilite d'un mois.
 ///
 /// Chaque ligne contient la disponibilite, le nombre de controles, les
 /// incidents et le temps d'indisponibilite de chaque service.
 pub async fn monthly_report(state: &AppState, month: &str) -> Vec<serde_json::Value> {
-    let (year, month_number) = match month.split_once('-') {
-        Some((year, month)) => (
-            year.parse::<i32>().unwrap_or(1970),
-            month.parse::<u32>().unwrap_or(1).clamp(1, 12),
-        ),
-        None => (1970, 1),
-    };
+    let (year, month_number) = parse_month(month);
     let start = chrono::NaiveDate::from_ymd_opt(year, month_number, 1)
         .and_then(|date| date.and_hms_opt(0, 0, 0))
         .and_then(|date| date.and_local_timezone(chrono::Local).single())
@@ -634,13 +868,33 @@ pub async fn monthly_report(state: &AppState, month: &str) -> Vec<serde_json::Va
             }
             let related: Vec<&crate::state::Incident> = incidents
                 .iter()
-                .filter(|incident| incident.service == service.name && incident.start >= start)
+                .filter(|incident| {
+                    incident.service == service.name
+                        && incident.start >= start
+                        && incident.start < end
+                })
                 .collect();
-            let downtime: i64 = related.iter().filter_map(|i| i.duration).sum();
+            // Un incident encore ouvert compte jusqu'a maintenant.
+            let now = now_ts();
+            let downtime: i64 = related
+                .iter()
+                .map(|incident| {
+                    incident
+                        .duration
+                        .unwrap_or_else(|| (now - incident.start).max(0))
+                })
+                .sum();
             serde_json::json!({
                 "service": service.name,
                 "group": service.group,
-                "availability": if total > 0 { ok as f64 / total as f64 * 100.0 } else { 100.0 },
+                // Sans aucune mesure la disponibilite est inconnue :
+                // afficher 100 % ferait passer une application jamais
+                // sondee pour une application parfaite.
+                "availability": if total > 0 {
+                    serde_json::json!(ok as f64 / total as f64 * 100.0)
+                } else {
+                    serde_json::Value::Null
+                },
                 "checks": total,
                 "incidents": related.len(),
                 "downtime": downtime,
@@ -653,12 +907,13 @@ pub async fn monthly_report(state: &AppState, month: &str) -> Vec<serde_json::Va
 /// Background task probing every service and refreshing its widgets.
 pub fn spawn_monitor(state: AppState) {
     tokio::spawn(async move {
-        let client = state.http.clone();
-
-        let demo = state.backend().is_demo();
         let mut ticker = tokio::time::interval(Duration::from_secs(3));
         loop {
             ticker.tick().await;
+
+            // Le mode demonstration est relu a chaque cycle : une
+            // connexion au cluster doit rester visible.
+            let demo = state.backend().is_demo();
 
             let configs = state.service_configs.read().await.clone();
             if configs.is_empty() {
@@ -684,12 +939,15 @@ pub fn spawn_monitor(state: AppState) {
             }
 
             let handles = due.into_iter().map(|cfg| {
-                let client = client.clone();
+                let state = state.clone();
                 async move {
+                    // Chaque application a son client : strict par
+                    // defaut, permissif seulement si elle l'a demande.
+                    let client = client_for(&state, &cfg).clone();
                     let outcome = if demo {
                         demo_probe(&cfg, now_ts() as u64)
                     } else {
-                        probe(&client, &cfg).await
+                        probe(probe_client(&cfg), &cfg).await
                     };
                     let (version, version_latest, version_source, update) = if demo {
                         (None, None, None, None)
@@ -762,13 +1020,15 @@ pub fn spawn_monitor(state: AppState) {
 
             let mut events: Vec<(String, String, Option<u64>)> = Vec::new();
             let mut transitions: Vec<(String, String, String)> = Vec::new();
+            // La limite est lue avant de prendre le verrou des services :
+            // inutile de tenir deux verrous en meme temps.
+            let limit = state.config.read().await.dashboard.history_limit.min(180);
             {
                 let mut guard = state.services.write().await;
                 for (cfg, outcome, version, version_latest, version_source, update, problems, entities) in
                     results
                 {
                     if let Some(entry) = guard.iter_mut().find(|s| s.name == cfg.name) {
-                        let limit = state.config.read().await.dashboard.history_limit.min(180);
                         if version.is_some() {
                             entry.version = version;
                         }
@@ -838,6 +1098,7 @@ pub fn spawn_monitor(state: AppState) {
             // Send the webhook notifications.
             let notify_config = { state.config.read().await.notify.clone() };
             let quiet = notify_config.is_quiet();
+            let service_configs = { state.service_configs.read().await.clone() };
             for (name, _previous, current) in &transitions {
                 let title = if current == "down" {
                     format!("{} est hors ligne", name)
@@ -845,10 +1106,7 @@ pub fn spawn_monitor(state: AppState) {
                     format!("{} est de nouveau en ligne", name)
                 };
                 let message = format!("{} · {}", name, current);
-                let wanted = state
-                    .service_configs
-                    .read()
-                    .await
+                let wanted = service_configs
                     .iter()
                     .find(|service| service.name == *name)
                     .map(|service| service.notify)
@@ -871,34 +1129,44 @@ pub fn spawn_monitor(state: AppState) {
             let widget_jobs = {
                 let mut jobs = Vec::new();
                 let mut guard = state.services.write().await;
-                for (index, service) in guard.iter_mut().enumerate() {
+                for service in guard.iter_mut() {
                     let now = Instant::now();
+                    let name = service.name.clone();
                     for (widget_index, widget) in service.widgets.iter_mut().enumerate() {
                         if widget.next_due > now {
                             continue;
                         }
                         let cfg = configs
                             .iter()
-                            .find(|c| c.name == service.name)
+                            .find(|c| c.name == name)
                             .and_then(|c| c.widgets.get(widget_index))
                             .cloned();
                         if let Some(cfg) = cfg {
                             widget.next_due = now + Duration::from_secs(cfg.interval_seconds.max(10));
-                            jobs.push((index, widget_index, cfg));
+                            jobs.push((name.clone(), widget_index, cfg));
                         }
                     }
                 }
                 jobs
             };
 
-            for (index, widget_index, cfg) in widget_jobs {
+            for (name, widget_index, cfg) in widget_jobs {
+                // Le client suit la configuration du service, pas celle
+                // du widget.
+                let client = configs
+                    .iter()
+                    .find(|service| service.name == name)
+                    .map(|service| client_for(&state, service).clone())
+                    .unwrap_or_else(|| state.http.clone());
                 let (value, error) = if demo {
                     (Some(demo_widget_value(&cfg.label, widget_index)), None)
                 } else {
                     fetch_widget(&client, &cfg).await
                 };
                 let mut guard = state.services.write().await;
-                if let Some(service) = guard.get_mut(index) {
+                // Le service est cherche par son nom : un rechargement de
+                // la configuration a pu changer l'ordre de la liste.
+                if let Some(service) = guard.iter_mut().find(|s| s.name == name) {
                     if let Some(widget) = service.widgets.get_mut(widget_index) {
                         widget.value = value;
                         widget.error = error;
@@ -907,4 +1175,273 @@ pub fn spawn_monitor(state: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn service_config(name: &str) -> ServiceConfig {
+        ServiceConfig {
+            name: name.to_string(),
+            ..ServiceConfig::default()
+        }
+    }
+
+    #[test]
+    fn skipped_probe_is_not_a_failure() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        state.apply_probe(Probe::skipped(), 180);
+        assert_eq!(state.status, "none");
+        assert_eq!(state.total_count, 0);
+        assert_eq!(state.ok_count, 0);
+        assert!(state.uptime_pct.is_none());
+        assert!(state.history.is_empty());
+        assert!(state.buckets.is_empty());
+    }
+
+    #[test]
+    fn outage_after_a_skipped_probe_is_reported() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        state.apply_probe(Probe::skipped(), 180);
+        assert!(state.apply_probe(Probe::down("panne"), 180));
+        assert_eq!(state.status, "down");
+    }
+
+    #[test]
+    fn first_successful_probe_is_not_a_recovery() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        assert!(!state.apply_probe(Probe::up(12), 180));
+        assert!(state.apply_probe(Probe::down("panne"), 180));
+        assert!(state.apply_probe(Probe::up(9), 180));
+    }
+
+    #[test]
+    fn uptime_ignores_skipped_probes() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        state.apply_probe(Probe::up(12), 180);
+        state.apply_probe(Probe::skipped(), 180);
+        state.apply_probe(Probe::down("panne"), 180);
+        assert_eq!(state.total_count, 2);
+        assert_eq!(state.ok_count, 1);
+        assert_eq!(state.uptime_pct, Some(50.0));
+        assert_eq!(state.history, VecDeque::from([1.0, 0.0]));
+    }
+
+    #[test]
+    fn history_is_bounded() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        for _ in 0..10 {
+            state.apply_probe(Probe::up(12), 4);
+        }
+        assert_eq!(state.history.len(), 4);
+    }
+
+    #[test]
+    fn buckets_aggregate_the_probes() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        state.apply_probe(Probe::up(12), 180);
+        state.apply_probe(Probe::down("panne"), 180);
+        let total: u32 = state.buckets.iter().map(|bucket| bucket.total).sum();
+        let ok: u32 = state.buckets.iter().map(|bucket| bucket.ok).sum();
+        assert_eq!(total, 2);
+        assert_eq!(ok, 1);
+        assert!(state.buckets.len() <= 2);
+    }
+
+    #[test]
+    fn parse_ping_output() {
+        assert_eq!(
+            parse_ping_time("64 bytes from 192.0.2.1: icmp_seq=0 time=12.5 ms"),
+            Some(13)
+        );
+        assert_eq!(
+            parse_ping_time("64 bytes from 10.0.0.1: icmp_seq=0 time=12,5 ms"),
+            Some(13)
+        );
+        assert_eq!(
+            parse_ping_time("64 bytes from 10.0.0.1: icmp_seq=0 time<1ms"),
+            Some(1)
+        );
+        assert_eq!(
+            parse_ping_time("64 bytes from 10.0.0.1: icmp_seq=0 time=0.5 s"),
+            Some(500)
+        );
+        assert_eq!(parse_ping_time("Request timeout for icmp_seq 0"), None);
+    }
+
+    #[test]
+    fn extract_update_skips_empty_candidates() {
+        let payload = serde_json::json!({ "updateAvailable": null, "update_available": true });
+        assert_eq!(extract_update(&payload, None), Some(true));
+    }
+
+    #[test]
+    fn extract_update_reads_numbers() {
+        let payload = serde_json::json!({ "updateAvailable": 1 });
+        assert_eq!(extract_update(&payload, None), Some(true));
+        let payload = serde_json::json!({ "updateAvailable": 0 });
+        assert_eq!(extract_update(&payload, None), Some(false));
+    }
+
+    #[test]
+    fn sanitize_error_removes_the_query_string() {
+        let cleaned = sanitize_error("error sending request for url (http://host/api?token=secret)");
+        assert!(!cleaned.contains("secret"));
+        assert!(cleaned.contains("http://host"));
+    }
+
+    #[test]
+    fn json_path_reads_nested_values() {
+        let payload = serde_json::json!({ "data": { "items": [1, 2, 3] } });
+        assert_eq!(
+            extract_json_path(&payload, "data.items.length").as_deref(),
+            Some("3")
+        );
+        assert_eq!(extract_json_path(&payload, "data.missing"), None);
+    }
+
+    #[test]
+    fn ha_problem_count() {
+        let payload = serde_json::json!([
+            { "state": "on", "entity_id": "light.kitchen" },
+            { "state": "unavailable", "entity_id": "sensor.temp" },
+            { "state": "off", "entity_id": "problem.disk" }
+        ]);
+        assert_eq!(count_ha_problems(&payload), (2, 3));
+    }
+
+    #[test]
+    fn heatmap_leaves_empty_hours_empty() {
+        let mut buckets = VecDeque::new();
+        let now = now_ts();
+        buckets.push_back(CheckBucket {
+            ts: now - 120,
+            ok: 1,
+            total: 1,
+        });
+        let grid = heatmap_grid(&buckets, 24);
+        assert_eq!(grid.len(), 1);
+        assert_eq!(grid[0].len(), 24);
+        assert_eq!(grid[0][23], Some(1.0));
+        assert_eq!(grid[0][0], None);
+    }
+
+    #[tokio::test]
+    async fn monthly_report_ignores_incidents_outside_the_month() {
+        let state = AppState::new(
+            Arc::new(crate::config::Config::default()),
+            crate::proxmox::Backend::unavailable(),
+        );
+        let now = now_ts();
+        let mut service = ServiceState::from_config(&service_config("Demo"));
+        service.buckets.push_back(CheckBucket {
+            ts: now - 60,
+            ok: 1,
+            total: 1,
+        });
+        state.services.write().await.push(service);
+        state.incidents.write().await.push(crate::state::Incident {
+            service: "Demo".to_string(),
+            start: now - 400 * 24 * 3600,
+            end: Some(now - 400 * 24 * 3600 + 60),
+            duration: Some(60),
+        });
+
+        let month = chrono::Local::now().format("%Y-%m").to_string();
+        let rows = monthly_report(&state, &month).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].get("checks").and_then(|value| value.as_u64()),
+            Some(1)
+        );
+        assert_eq!(
+            rows[0].get("incidents").and_then(|value| value.as_u64()),
+            Some(0)
+        );
+    }
+
+    #[tokio::test]
+    async fn availability_is_unknown_without_any_measure() {
+        let state = AppState::new(
+            Arc::new(crate::config::Config::default()),
+            crate::proxmox::Backend::unavailable(),
+        );
+        state
+            .services
+            .write()
+            .await
+            .push(ServiceState::from_config(&service_config("Demo")));
+
+        let month = chrono::Local::now().format("%Y-%m").to_string();
+        let rows = monthly_report(&state, &month).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("checks").and_then(|value| value.as_u64()), Some(0));
+        // Sans mesure, la disponibilite est inconnue, pas parfaite.
+        assert!(rows[0].get("availability").unwrap().is_null());
+    }
+
+    #[test]
+    fn redirections_are_limited() {
+        let url = "http://host/app";
+        assert_eq!(
+            redirect_target(url, "/other", 0).as_deref(),
+            Some("http://host/other")
+        );
+        assert_eq!(
+            redirect_target(url, "http://elsewhere/x", 1).as_deref(),
+            Some("http://elsewhere/x")
+        );
+        // Au-dela du maximum, la redirection n'est plus suivie.
+        assert!(redirect_target(url, "/other", MAX_REDIRECTS).is_none());
+        // Une adresse qui n'est pas web n'est jamais suivie.
+        assert!(redirect_target(url, "file:///etc/passwd", 0).is_none());
+        assert!(redirect_target(url, "ftp://host/x", 0).is_none());
+    }
+
+    #[tokio::test]
+    async fn icmp_ping_does_not_block_the_loop() {
+        // Une cible invalide est refusee sans lancer la commande.
+        assert!(icmp_ping("", 500).await.is_err());
+        assert!(icmp_ping("-f", 500).await.is_err());
+        // Un ping qui ne repond pas rend la main avant la fin du delai.
+        let started = Instant::now();
+        let result = icmp_ping("192.0.2.1", 300).await;
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_permissive_client_is_used_only_on_demand() {
+        let state = AppState::new(
+            Arc::new(crate::config::Config::default()),
+            crate::proxmox::Backend::unavailable(),
+        );
+        let mut cfg = service_config("Demo");
+        // Par defaut les certificats sont verifies.
+        assert!(std::ptr::eq(client_for(&state, &cfg), &state.http));
+        cfg.verify_tls = Some(true);
+        assert!(std::ptr::eq(client_for(&state, &cfg), &state.http));
+        // Le client permissif ne sert que sur demande explicite.
+        cfg.verify_tls = Some(false);
+        assert!(std::ptr::eq(client_for(&state, &cfg), &state.http_insecure));
+    }
+
+    #[test]
+    fn the_probe_client_is_strict_by_default() {
+        let mut cfg = service_config("Demo");
+        assert!(std::ptr::eq(probe_client(&cfg), strict_probe_client()));
+        cfg.verify_tls = Some(false);
+        assert!(std::ptr::eq(probe_client(&cfg), insecure_probe_client()));
+    }
+
+    #[test]
+    fn a_prefixed_version_is_compared_correctly() {
+        let payload = serde_json::json!({ "version": "v0.29.8" });
+        let detected = extract_version(&payload, None).unwrap();
+        assert_eq!(crate::version::clean_version(&detected), "0.29.8");
+        assert_eq!(crate::version::is_newer("v0.29.8", "0.29.8"), Some(false));
+        assert_eq!(crate::version::is_newer("v0.29.9", "0.29.8"), Some(true));
+    }
 }
