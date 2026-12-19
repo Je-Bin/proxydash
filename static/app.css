@@ -379,17 +379,23 @@ kbd {
   border-color: color-mix(in srgb, var(--warn) 45%, transparent);
 }
 .version.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
-/* La pastille de mise a jour se pose dans le coin haut gauche de la tuile.
-   Hors du flux du titre, elle ne peut plus deborder ni tronquer le nom.
-   La bande reservee l empeche de recouvrir l icone. */
-.tile-badge {
+/* La pastille de mise a jour est un disque de couleur pose dans le coin
+   haut gauche de la tuile. Elle reste hors du flux du titre : elle ne peut
+   ni deborder, ni tronquer le nom de l application. */
+.tile-flag {
   position: absolute;
-  top: 6px;
-  left: 6px;
+  top: 9px;
+  left: 9px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
   z-index: 3;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
-.tile-icon { margin-top: 13px; }
+.tile-flag.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent); }
+.tile-flag.update { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+/* Bande reservee en haut a gauche : l icone ne passe jamais sous la
+   pastille, et les icones restent alignees d une tuile a l autre. */
+.tile-icon { margin-top: 8px; }
 .version.danger {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);

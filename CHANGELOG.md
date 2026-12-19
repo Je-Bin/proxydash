@@ -2,6 +2,24 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.6 - 19 decembre 2026
+
+### Interface
+
+- Le coin haut gauche de la tuile accueille une vraie pastille, un disque de
+  couleur : vert quand l application est a jour, orange quand une version plus
+  recente est publiee. La mention **Up to date** quitte le coin : elle prenait
+  la place du nom de l application.
+- Seule une mise a jour est signalee dans le titre de la tuile, avec `↑ MAJ`.
+  Le libelle **Up to date** reste dans la vue liste et dans le panneau de
+  details, qui affiche desormais une ligne **Mise a jour**.
+
+### Corrections
+
+- Nextcloud n affiche plus sa version deux fois : la pastille de version du
+  titre et le widget **Version** disaient la meme chose. Un widget nomme
+  **Version** est masque des que la tuile affiche deja la version.
+
 ## 1.0.5 - 19 decembre 2026
 
 ### Interface

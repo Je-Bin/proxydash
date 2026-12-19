@@ -441,11 +441,21 @@
       '" aria-label="Redemarrer ' + escapeHtml(label) + '">⟳</button>'
     );
   }
+  /* Un widget "Version" fait doublon avec la version affichee dans le
+     titre de la tuile ou dans le panneau de details. */
+  function isVersionWidget(widget, service) {
+    if (!service || !service.version) return false;
+    return String(widget.label || '').trim().toLowerCase() === 'version';
+  }
+
   function renderTile(service) {
     const status = service.status || 'pending';
     const dotClass =
       status === 'up' ? 'ok' : status === 'down' ? 'ko' : status === 'none' ? 'idle' : 'warn';
+    /* La version est deja lue dans le titre de la tuile : la repeter parmi
+       les widgets afficherait deux fois le meme numero. */
     const widgets = (service.widgets || [])
+      .filter((widget) => !isVersionWidget(widget, service))
       .map((widget) => {
         if (widget.error) {
           return '<span class="widget err">' + escapeHtml(widget.label) + ': ' + escapeHtml(widget.error) + '</span>';
@@ -476,13 +486,20 @@
     const version = service.version
       ? '<span class="version"' + versionHint(service) + '>v' + escapeHtml(service.version) + '</span>'
       : '';
-    /* La pastille de mise a jour est posee dans le coin de la tuile :
-       hors du flux du titre, elle ne peut plus deborder. */
+    /* La pastille de mise a jour est un disque de couleur pose dans le coin
+       haut gauche de la tuile. Elle reste hors du flux du titre : elle ne peut
+       ni deborder, ni tronquer le nom de l application. */
     const update = service.update_available === true
-      ? '<span class="version update tile-badge">↑ MAJ</span>'
+      ? '<span class="tile-flag update" title="Mise a jour disponible" aria-label="Mise a jour disponible"></span>'
       : service.update_available === false
-        ? '<span class="version ok tile-badge">Up to date</span>'
+        ? '<span class="tile-flag ok" title="Up to date" aria-label="Up to date"></span>'
         : '';
+    /* La mention "Up to date" ne vient pas dans le coin : elle prendrait la
+       place du nom de l application. Seule une mise a jour est signalee
+       dans le titre ; le detail et la liste gardent le libelle complet. */
+    const updateMention = service.update_available === true
+      ? '<span class="version update">↑ MAJ</span>'
+      : '';
     const homeAssistant =
       service.ha_problems === null || service.ha_problems === undefined
         ? ''
@@ -496,7 +513,7 @@
         <div class="tile-icon">${image}<span class="tile-glyph">${escapeHtml(fallback)}</span></div>
         <div class="tile-body">
           <div class="tile-title">
-            <h3>${escapeHtml(service.name)}</h3>${version}${homeAssistant}
+            <h3>${escapeHtml(service.name)}</h3>${version}${updateMention}${homeAssistant}
           </div>
           <p>${escapeHtml(service.description || service.group || '')}</p>
         </div>
@@ -1168,9 +1185,18 @@
       ['Tags', (service.tags || []).join(', ') || '—'],
       ['Version', service.version || '—'],
       ['Derniere version', service.version_latest || '—'],
+      [
+        'Mise a jour',
+        service.update_available === true
+          ? 'Mise a jour disponible'
+          : service.update_available === false
+            ? 'Up to date'
+            : '—',
+      ],
       ['Source', service.version_source || '—'],
     ];
     const widgets = (service.widgets || [])
+      .filter((widget) => !isVersionWidget(widget, service))
       .map(
         (widget) =>
           '<div><span>' + escapeHtml(widget.label) + '</span><span>' +
