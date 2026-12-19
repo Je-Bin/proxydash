@@ -274,6 +274,8 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
         )
     };
 
+    let categories = { state.config.read().await.categories.clone() };
+
     let payload = json!({
         "server": {
             "version": env!("CARGO_PKG_VERSION"),
@@ -309,6 +311,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             "disk": if disk_total > 0 { disk_used as f64 / disk_total as f64 } else { 0.0 },
         },
         "groups": groups,
+        "categories": categories,
         "services": services,
         "nodes": node_items,
         "guests": guests,
