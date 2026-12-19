@@ -54,6 +54,14 @@ Proxmox, il se lance, ca suffit.
 - **Filtres multi-criteres.** Etat, categorie et tag se combinent avec la recherche.
 - **Rapport de disponibilite.** Disponibilite, nombre d'incidents et temps d'indisponibilite
   par service sur le mois, exportable en CSV.
+- **Relancer un conteneur depuis la tuile.** Une application declare son hote
+  (`proxmox_guest = "maison-lxc"`) et la tuile propose alors de le redemarrer via l'API
+  Proxmox.
+- **Page de statut privee.** `/status` affiche la sante de tous les services dans une page
+  dediee, protegee comme le reste.
+- **Theme automatique et contraste eleve.** Le theme suit l'heure du jour, un mode contraste
+  eleve est disponible pour les ecrans de salon.
+- **Resume matinal.** Chaque matin, le webhook recoit le recapitulatif des pannes de la nuit.
 - **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
 - **Compte minuscule.** 2,9 Mo et ~3 Mo de RAM resident, contre ~120 Mo d'image et ~80 Mo de RAM
   pour Dashy.
@@ -140,6 +148,9 @@ interval_seconds = 60
 - `ha_url` et `ha_token` : URL de base et jeton d'un Home Assistant ; la tuile affiche alors
   le nombre d'objets en panne (`XX erreurs`), c'est-a-dire les entites `unavailable`,
   `unknown` ou du domaine `problem`.
+- `proxmox_guest` : nom de la VM ou du conteneur qui heberge l'application ; la tuile
+  affiche alors un bouton pour le redemarrer via l'API Proxmox.
+- `notify` : `false` pour ne pas envoyer de webhook quand ce service change d'etat.
 
 Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
 
@@ -229,6 +240,7 @@ url = "http://ntfy.lan/proxydash"
 template = "ntfy"      # ntfy | slack | discord | gotify | default
 header = "Authorization: Bearer xxx"   # optionnel
 quiet_hours = "22:00-07:00"           # optionnel, les pannes restent notifiees
+summary_hour = 8                       # heure du resume matinal
 ~~~
 
 Le corps de la requete est construit selon le format choisi, et l'envoi part a chaque
@@ -272,6 +284,15 @@ ecran de salon.
 | `Cmd/Ctrl + K` | Palette de commandes |
 | `t` | Basculer le theme |
 | `r` | Rafraichir |
+
+## Page de statut et mode TV
+
+Deux vues lighten pour un ecran de salon ou pour partager un etat :
+
+~~~text
+http://<dashboard>:8080/status   # sante de tous les services, privee
+http://<dashboard>:8080/kiosk   # grande grille plein ecran
+~~~
 
 ## Rechargement a chaud
 
