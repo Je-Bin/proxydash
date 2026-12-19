@@ -22,6 +22,40 @@ pub struct NotifyConfig {
     /// Topic used by the ntfy template when the URL has no path.
     #[serde(default)]
     pub topic: Option<String>,
+    /// Quiet period, for example "22:00-07:00". Down events are still sent.
+    #[serde(default)]
+    pub quiet_hours: Option<String>,
+}
+
+impl NotifyConfig {
+    /// True when the current time falls inside the quiet period.
+    pub fn is_quiet(&self) -> bool {
+        let window = match &self.quiet_hours {
+            Some(window) => window,
+            None => return false,
+        };
+        let (from, to) = match window.split_once('-') {
+            Some(parts) => parts,
+            None => return false,
+        };
+        let now = chrono::Local::now().time();
+        let parse = |text: &str| -> Option<chrono::NaiveTime> {
+            let mut pieces = text.trim().split(':');
+            let hour: u32 = pieces.next()?.parse().ok()?;
+            let minute: u32 = pieces.next().unwrap_or("0").parse().ok()?;
+            chrono::NaiveTime::from_hms_opt(hour % 24, minute % 60, 0)
+        };
+        let (from, to) = match (parse(from), parse(to)) {
+            (Some(from), Some(to)) => (from, to),
+            _ => return false,
+        };
+        let time = now;
+        if from <= to {
+            time >= from && time < to
+        } else {
+            time >= from || time < to
+        }
+    }
 }
 
 #[derive(Serialize)]
