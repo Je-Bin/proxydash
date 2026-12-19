@@ -20,9 +20,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     strategy:
+      fail-fast: false
       matrix:
         target:
           - aarch64-unknown-linux-musl
@@ -36,8 +35,30 @@ jobs:
       - uses: taiki-e/setup-cross-toolchain-action@v2
       - name: Build
         run: cargo build --release --target ${matrix.target}
+      - name: Prepare
+        run: mv target/${matrix.target}/release/proxydash proxydash-${matrix.target}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.target }}
+          path: proxydash-${matrix.target}
+          if-no-files-found: error
+
+  release:
+    # Un seul job cree la release : plusieurs jobs paralleles ecrireient
+    # la meme release en meme temps et se marchaient dessus.
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: binaries
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: target/${matrix.target}/release/proxydash
+          files: binaries/proxydash-*
           generate_release_notes: true
-          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          tag_name: ${github.event.inputs.version || github.ref_name}
+          # La release pointe sur le commit pousse, pas sur la tete de main.
+          target_commitish: ${github.sha}
