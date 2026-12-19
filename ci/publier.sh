@@ -10,19 +10,19 @@
 # 1. Avec git. Le depot doit avoir un remote et des identifiants qui
 #    permettent de pousser (cle SSH ou jeton configure dans git) :
 #
-#        ci/publier.sh v0.8.1
+#        ci/publier.sh v1.0.0
 #
 # 2. Avec un jeton GitHub personnel. L'API est alors utilisee pour
 #    installer le workflow, pousser la branche et mettre a jour la fiche du
 #    depot (description, topics, page d'accueil) :
 #
-#        GITHUB_TOKEN=ghp_xxx ci/publier.sh v0.8.1
+#        GITHUB_TOKEN=ghp_xxx ci/publier.sh v1.0.0
 #
 #    Le jeton a besoin de la portee "workflow" et de "administration:write"
 #    sur le depot (ou de "repo" en mode classique). Dans ce mode, le code
 #    doit deja etre pousse sur main.
 #
-# Usage : ci/publier.sh [v0.8.1]
+# Usage : ci/publier.sh [v1.0.0]
 
 set -e
 
@@ -31,7 +31,7 @@ if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
     exit 0
 fi
 
-VERSION="${1:-v0.8.1}"
+VERSION="${1:-v1.0.0}"
 PROPRIETAIRE="${GITHUB_OWNER:-Je-Bin}"
 DEPOT="${GITHUB_REPO:-proxydash}"
 RACINE=$(cd "$(dirname "$0")/.." && pwd)
@@ -173,3 +173,26 @@ echo
 echo "La construction des binaires est lancee."
 echo "Releases : https://github.com/$PROPRIETAIRE/$DEPOT/releases"
 echo "Journal  : https://github.com/$PROPRIETAIRE/$DEPOT/actions"
+
+# Attente de la release, si le jeton permet de la consulter.
+if [ -n "$JETON" ]; then
+    echo
+    echo "== attente de la release $VERSION"
+    i=0
+    while [ "$i" -lt 60 ]; do
+        i=$((i + 1))
+        if api GET "/repos/$PROPRIETAIRE/$DEPOT/releases/tags/$VERSION" > /tmp/proxydash-release.json 2>/dev/null; then
+            echo "   release publiee : https://github.com/$PROPRIETAIRE/$DEPOT/releases/tag/$VERSION"
+            python3 -c "
+import json
+d = json.load(open('/tmp/proxydash-release.json'))
+print('   nom     :', d.get('name'))
+print('   tag     :', d.get('tag_name'))
+print('   binaries:', ', '.join(a.get('name', '?') for a in d.get('assets', [])))
+" 2>/dev/null || true
+            exit 0
+        fi
+        sleep 10
+    done
+    echo "   la release n est pas encore visible, consultez le journal de la construction"
+fi
