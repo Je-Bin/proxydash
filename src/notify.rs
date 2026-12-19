@@ -25,6 +25,13 @@ pub struct NotifyConfig {
     /// Quiet period, for example "22:00-07:00". Down events are still sent.
     #[serde(default)]
     pub quiet_hours: Option<String>,
+    /// Hour of the daily summary, 8 by default.
+    #[serde(default = "default_summary_hour")]
+    pub summary_hour: u32,
+}
+
+fn default_summary_hour() -> u32 {
+    8
 }
 
 impl NotifyConfig {
