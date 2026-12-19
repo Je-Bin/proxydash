@@ -67,6 +67,9 @@ pub struct Config {
     /// Webhook used to send the notifications.
     #[serde(default)]
     pub notify: crate::notify::NotifyConfig,
+    /// Presentation of the categories: icon and color.
+    #[serde(default)]
+    pub categories: Vec<CategoryConfig>,
     /// File the configuration was read from, when there is one.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
@@ -81,6 +84,7 @@ impl Default for Config {
             services: Vec::new(),
             checks: Vec::new(),
             notify: crate::notify::NotifyConfig::default(),
+            categories: Vec::new(),
             source_path: None,
         }
     }
@@ -163,6 +167,26 @@ impl Default for DashboardConfig {
             title: "Proxydash".to_string(),
             history_limit: default_history_limit(),
             favicons: default_true(),
+        }
+    }
+}
+
+/// How a category is displayed in the sidebar and on the tiles.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CategoryConfig {
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+impl Default for CategoryConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            icon: None,
+            color: None,
         }
     }
 }
