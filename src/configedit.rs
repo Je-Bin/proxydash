@@ -38,6 +38,33 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     }
 }
 
+/// Nettoie le fichier avant ecriture.
+///
+/// Les blocs sont recomposes a chaque modification : sans ce nettoyage, le
+/// fichier gagnait des lignes vides a chaque passage, jusqu'a devenir
+/// illisible. Au plus une ligne vide d'affilee, et un seul saut de ligne a
+/// la fin du fichier.
+fn tidy(text: &str) -> String {
+    let mut out = String::new();
+    let mut blank = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            if !blank {
+                out.push('\n');
+            }
+            blank = true;
+            continue;
+        }
+        blank = false;
+        out.push_str(line);
+        out.push('\n');
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    out
+}
+
 fn escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -251,7 +278,7 @@ pub fn upsert(path: &Path, service: &ServiceConfig) -> Result<(), String> {
     for block in blocks {
         out.push_str(&block);
     }
-    write_atomic(path, &out)
+    write_atomic(path, &tidy(&out))
 }
 
 /// Ecrit ou met a jour la section [proxmox] du fichier de configuration.
@@ -331,7 +358,7 @@ pub fn remove(path: &Path, name: &str) -> Result<bool, String> {
     for block in kept {
         out.push_str(&block);
     }
-    write_atomic(path, &out)?;
+    write_atomic(path, &tidy(&out))?;
     Ok(true)
 }
 
@@ -358,7 +385,7 @@ pub fn reorder(path: &Path, names: &[String]) -> Result<(), String> {
     for block in ordered {
         out.push_str(&block);
     }
-    write_atomic(path, &out)
+    write_atomic(path, &tidy(&out))
 }
 
 #[cfg(test)]
@@ -443,6 +470,31 @@ mod tests {
         assert!(!out.contains("https://vieux"));
         assert_eq!(out.matches("[proxmox]").count(), 1);
         assert!(out.contains("Sonarr"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ajout_puis_suppression_redonne_le_fichier_initial() {
+        let dir = std::env::temp_dir().join(format!("proxydash-cfg3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("proxydash.toml");
+        std::fs::write(&path, sample()).unwrap();
+        let avant = std::fs::read_to_string(&path).unwrap();
+
+        let mut service = ServiceConfig::default();
+        service.name = "Test".to_string();
+        service.url = Some("http://192.0.2.10:9999/".to_string());
+        service.group = "Test".to_string();
+        service.target = Some("http://192.0.2.10:9999/".to_string());
+
+        upsert(&path, &service).unwrap();
+        let pendant = std::fs::read_to_string(&path).unwrap();
+        assert!(pendant.contains("Test"));
+        assert!(!pendant.contains("\n\n\n"), "pas de lignes vides en trop");
+
+        assert!(remove(&path, "Test").unwrap());
+        let apres = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(avant, apres, "le fichier doit rester identique");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
