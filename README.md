@@ -158,6 +158,25 @@ interval_seconds = 60
   affiche alors un bouton pour le redemarrer via l'API Proxmox.
 - `notify` : `false` pour ne pas envoyer de webhook quand ce service change d'etat.
 
+### Versions : ce qui s affiche, et ce qui manque
+
+La version de chaque application est cherchee seule, sans configuration, quand
+l'application l'expose : Nextcloud, Plex, Gitea, authentik, Seerr, Tautulli,
+Headscale, Jellyfin, AdGuard Home. La pastille orange `↑ MAJ` signale une
+version plus recente publiee en amont.
+
+Certaines applications ne livrent leur version que derriere leur secret. Il
+faut alors deux lignes de plus dans le bloc du service :
+
+| Application | Ce qu'il faut | A ajouter |
+|---|---|---|
+| Sonarr, Radarr, Lidarr, Prowlarr | la cle d'API de l'application | `version_url = "http://.../api/v3/system/status"` et `version_header = "X-Api-Key: ..."` |
+| Home Assistant | un jeton d'acces long terme | `ha_url = "http://...:8123"` et `ha_token = "..."` |
+
+La version est alors lue dans la configuration de l'instance pour Home
+Assistant, et dans la page d'etat pour les autres. Une application hors ligne
+n'a evidemment pas de version : elle reapparait des que le service repond.
+
 Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
 
 ### La section Proxmox est optionnelle

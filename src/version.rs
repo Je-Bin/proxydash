@@ -590,10 +590,28 @@ pub async fn detect(
 
     // 2. Sondes connues de la famille de l'application.
     if info.version.is_none() {
+        // Home Assistant expose sa version exacte dans sa configuration.
+        if let (Some(base), Some(token)) = (&cfg.ha_url, &cfg.ha_token) {
+            if !base.trim().is_empty() && !token.trim().is_empty() {
+                if let Some(version) =
+                    fetch_home_assistant_version(client, base, token, timeout).await
+                {
+                    info.version = Some(version);
+                    info.source = Some("/api/config".to_string());
+                }
+            }
+        }
+    }
+
+    if info.version.is_none() {
         if let Some(family) = family_for(&cfg.name).filter(|family| family.probes.len() > 0) {
+            // L'URL de l'API prime : Home Assistant ecoute sur un port
+            // propre, different de celui de l'interface web.
             let base = cfg
-                .url
+                .ha_url
                 .clone()
+                .filter(|url| !url.trim().is_empty())
+                .or_else(|| cfg.url.clone())
                 .or_else(|| cfg.target.clone())
                 .unwrap_or_default();
             if !base.is_empty() {
@@ -672,6 +690,41 @@ fn resolve_update(reported: Option<bool>, latest: &str, local: Option<&str>) -> 
     match local {
         Some(local) => is_newer(latest, local).or(reported),
         None => reported,
+    }
+}
+
+/// URL de la configuration de Home Assistant.
+fn home_assistant_config_url(base: &str) -> String {
+    format!("{}/api/config", base.trim_end_matches('/'))
+}
+
+/// Version exacte de l'instance Home Assistant.
+///
+/// L'API demande un jeton d'acces long terme, et la reponse de /api/config
+/// contient la version de l'instance.
+async fn fetch_home_assistant_version(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    timeout: Duration,
+) -> Option<String> {
+    let request = client
+        .get(home_assistant_config_url(base))
+        .bearer_auth(token.trim());
+    let response = tokio::time::timeout(timeout, request.send())
+        .await
+        .ok()?
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let payload = response.json::<serde_json::Value>().await.ok()?;
+    let version = crate::services::extract_json_path(&payload, "version")?;
+    let version = clean_version(&version);
+    if looks_like_version(&version) {
+        Some(version)
+    } else {
+        None
     }
 }
 
@@ -843,6 +896,18 @@ mod tests {
     fn find_family() {
         assert_eq!(family_for("Jellyfin").and_then(|f| f.repo), Some("jellyfin/jellyfin"));
         assert!(family_for("App inconnue").is_none());
+    }
+
+    #[test]
+    fn url_de_configuration_home_assistant() {
+        assert_eq!(
+            home_assistant_config_url("http://homeassistant.lan:8123"),
+            "http://homeassistant.lan:8123/api/config"
+        );
+        assert_eq!(
+            home_assistant_config_url("http://homeassistant.lan:8123/"),
+            "http://homeassistant.lan:8123/api/config"
+        );
     }
 
     #[test]
