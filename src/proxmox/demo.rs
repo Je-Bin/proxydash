@@ -285,6 +285,7 @@ pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
             description: Some(description.to_string()),
             tags: Vec::new(),
             check: Some("http".to_string()),
+            notify: true,
             auth: None,
             version_url: None,
             version_path: None,
