@@ -268,12 +268,18 @@
 
   /* ---------------- navigation ---------------- */
 
-  function navItem(id, icon, label, count, health) {
+  function categoryFor(name) {
+    const categories = (state.data && state.data.categories) || [];
+    return categories.find((category) => category.name === name) || null;
+  }
+
+  function navItem(id, icon, label, count, health, color) {
     const active =
       (state.view === 'proxmox' && id === 'proxmox') ||
       (state.view === 'apps' && id === state.group);
     return (
-      '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + id + '">' +
+      '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + id + '"' +
+      (color ? ' style="--cat:' + escapeHtml(color) + '"' : '') + '>' +
       '<span class="ico">' + icon + '</span>' +
       '<span>' + escapeHtml(label) + '</span>' +
       (health ? '<span class="dot ' + health + '"></span>' : '') +
@@ -306,7 +312,17 @@
       const groupDown = services.filter(
         (service) => service.group === group.name && service.status === 'down',
       ).length;
-      items.push(navItem('group:' + group.name, '◆', group.name, group.count, groupDown ? 'ko' : 'ok'));
+      const category = categoryFor(group.name);
+      items.push(
+        navItem(
+          'group:' + group.name,
+          category && category.icon ? category.icon : '◆',
+          group.name,
+          group.count,
+          groupDown ? 'ko' : 'ok',
+          category ? category.color : null,
+        ),
+      );
     });
     if (data.server.proxmox !== false) {
       items.push('<div class="nav-sep">Infrastructure</div>');
@@ -514,11 +530,20 @@
       });
       holder.innerHTML = Object.keys(byGroup)
         .map(
-          (group) =>
-            '<section class="group"><div class="group-head"><h3>' + escapeHtml(group) +
+          (group) => {
+            const category = categoryFor(group);
+            const icon = category && category.icon ? category.icon : '';
+            const color = category && category.color ? category.color : '';
+            return (
+            '<section class="group"><div class="group-head"' +
+            (color ? ' style="--cat:' + escapeHtml(color) + '"' : '') +
+            '><h3>' + (icon ? '<span class="cat-icon">' + escapeHtml(icon) + '</span>' : '') +
+            escapeHtml(group) +
             '</h3><div class="rule"></div><span class="view-sub">' + byGroup[group].length +
             '</span></div><div class="tile-grid">' +
-            byGroup[group].map(renderTile).join('') + '</div></section>',
+            byGroup[group].map(renderTile).join('') + '</div></section>'
+            );
+          },
         )
         .join('');
     } else {
