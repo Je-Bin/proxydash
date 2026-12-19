@@ -278,6 +278,94 @@ impl Guest {
     }
 }
 
+/// Volume declare sur un noeud, avec son occupation.
+///
+/// Les ressources du cluster listent les volumes mais sans leur
+/// occupation : les volumes et leur taille sont lus sur chaque noeud.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct NodeStorage {
+    #[serde(default)]
+    pub storage: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub avail: u64,
+    #[serde(default)]
+    pub used_fraction: Option<f64>,
+    #[serde(default)]
+    pub shared: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "booleen_ou_entier")]
+    pub active: Option<bool>,
+    #[serde(default, deserialize_with = "booleen_ou_entier")]
+    pub enabled: Option<bool>,
+}
+
+impl StorageEntry {
+    /// Volume a partir de la liste des stockages d un noeud.
+    pub fn from_volume(node: &str, volume: NodeStorage) -> StorageEntry {
+        StorageEntry {
+            node: node.to_string(),
+            storage: volume.storage.clone(),
+            kind: volume.kind.clone(),
+            plugintype: None,
+            content: volume.content.clone(),
+            total: volume.total,
+            used: volume.used,
+            avail: volume.avail,
+            used_fraction: volume.used_fraction,
+            shared: volume.shared.clone(),
+            active: volume.active,
+            enabled: volume.enabled,
+            status: None,
+        }
+    }
+
+    /// Complete l occupation d un volume avec les donnees du noeud.
+    pub fn merge_volume(&mut self, node: &str, volume: &NodeStorage) {
+        if self.storage != volume.storage {
+            return;
+        }
+        if self.node.is_empty() {
+            self.node = node.to_string();
+        }
+        if volume.total > 0 {
+            self.total = volume.total;
+        }
+        if volume.used > 0 {
+            self.used = volume.used;
+        }
+        if volume.avail > 0 {
+            self.avail = volume.avail;
+        }
+        if let Some(fraction) = volume.used_fraction {
+            self.used_fraction = Some(fraction);
+        }
+        if volume.active.is_some() {
+            self.active = volume.active;
+        }
+        if volume.enabled.is_some() {
+            self.enabled = volume.enabled;
+        }
+        if self.content.is_none() {
+            self.content = volume.content.clone();
+        }
+        // Le cluster ne donne qu un type generique : le noeud precise le
+        // type du volume (dir, lvmthin, pbs...).
+        if self.kind.is_empty() || self.kind == "storage" {
+            self.kind = volume.kind.clone();
+        }
+        if self.plugintype.is_none() {
+            self.plugintype = Some(volume.kind.clone());
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct StorageEntry {
     #[serde(default)]
@@ -383,6 +471,31 @@ mod tests {
         assert_eq!(statut.nodes, Some(2));
         assert_eq!(statut.quorum, Some(1));
         assert_eq!(statut.version, Some(3));
+    }
+
+    #[test]
+    fn un_volume_de_noeud_complete_l_occupation() {
+        let json = r#"{
+            "storage": "local", "type": "dir", "content": "vztmpl,iso",
+            "total": 100861726720, "used": 27750088704, "avail": 67940900864,
+            "used_fraction": 0.275, "active": 1, "enabled": 1, "shared": 0
+        }"#;
+        let volume: NodeStorage = serde_json::from_str(json).unwrap();
+        assert_eq!(volume.active, Some(true));
+        assert_eq!(volume.total, 100861726720);
+
+        let mut entree = StorageEntry {
+            storage: "local".to_string(),
+            kind: "dir".to_string(),
+            ..Default::default()
+        };
+        entree.merge_volume("ProxMox", &volume);
+        assert_eq!(entree.node, "ProxMox");
+        assert_eq!(entree.total, 100861726720);
+        assert_eq!(entree.used, 27750088704);
+        assert_eq!(entree.avail, 67940900864);
+        assert_eq!(entree.used_fraction, Some(0.275));
+        assert_eq!(entree.enabled, Some(true));
     }
 
     #[test]

@@ -412,6 +412,19 @@
     return letter ? letter[0].toUpperCase() : '◆';
   };
 
+  // Infobulle de la version : version installee et derniere version publiee.
+  const versionHint = (service) => {
+    if (!service.version) return '';
+    const latest = service.version_latest;
+    if (!latest || latest === service.version) {
+      return ' title="Version ' + escapeHtml(String(service.version)) + '"';
+    }
+    return (
+      ' title="Version ' + escapeHtml(String(service.version)) +
+      ' — derniere version ' + escapeHtml(String(latest)) + '"'
+    );
+  };
+
   function rebootButton(service) {
     const guest = service.guest;
     if (!guest) return '';
@@ -457,11 +470,13 @@
       ? '<img class="tile-img" src="' + escapeHtml(source) + '" alt="">'
       : '';
     const version = service.version
-      ? '<span class="version">v' + escapeHtml(service.version) + '</span>'
+      ? '<span class="version"' + versionHint(service) + '>v' + escapeHtml(service.version) + '</span>'
       : '';
-    const update = service.update_available
+    const update = service.update_available === true
       ? '<span class="version update">↑ MAJ</span>'
-      : '';
+      : service.update_available === false
+        ? '<span class="version ok">a jour</span>'
+        : '';
     const homeAssistant =
       service.ha_problems === null || service.ha_problems === undefined
         ? ''
@@ -655,11 +670,13 @@
               const dot =
                 service.status === 'up' ? 'ok' : service.status === 'down' ? 'ko' : 'warn';
               const version = service.version
-                ? '<span class="version">v' + escapeHtml(service.version) + '</span>'
+                ? '<span class="version"' + versionHint(service) + '>v' + escapeHtml(service.version) + '</span>'
                 : '—';
-              const update = service.update_available
+              const update = service.update_available === true
                 ? ' <span class="version update">↑ MAJ</span>'
-                : '';
+                : service.update_available === false
+                  ? ' <span class="version ok">a jour</span>'
+                  : '';
               const latencyValue = toNumber(service.latency_ms, null);
               const uptimeValue = toNumber(service.uptime_pct, null);
               return (

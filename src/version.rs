@@ -239,6 +239,12 @@ fn upstream_cache() -> &'static Mutex<HashMap<String, (Option<String>, std::time
 }
 
 /// Derniere version publiee par un depot GitHub.
+///
+/// L API GitHub refuse les requetes sans jeton au bout de quelques
+/// dizaines d appels par heure : la redirection web de /releases/latest est
+/// donc utilisee en priorite, elle ne depend pas de cette limite. Le flux
+/// Atom sert de secours pour les depots qui ne marquent pas de release
+/// "latest", et l API reste le dernier recours.
 pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<String> {
     {
         let cache = upstream_cache().lock().ok()?;
@@ -250,33 +256,102 @@ pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<Stri
         }
     }
 
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let latest = match client.get(&url).send().await {
-        Ok(response) if response.status().is_success() => {
-            let payload = response.json::<serde_json::Value>().await.ok();
-            payload
-                .and_then(|payload| {
-                    payload
-                        .get("tag_name")
-                        .and_then(|tag| tag.as_str())
-                        .map(|tag| clean_version(tag))
-                })
-        }
-        Ok(response) => {
-            // L'API GitHub limite les requetes : on retente plus tard.
-            tracing::debug!("GitHub a refuse la requete pour {repo}: {}", response.status());
-            None
-        }
-        Err(failure) => {
-            tracing::debug!("GitHub injoignable pour {repo}: {failure}");
-            None
-        }
+    let latest = match fetch_latest_redirect(repo).await {
+        Some(version) => Some(version),
+        None => match fetch_latest_atom(client, repo).await {
+            Some(version) => Some(version),
+            None => fetch_latest_api(client, repo).await,
+        },
     };
 
     if let Ok(mut cache) = upstream_cache().lock() {
         cache.insert(repo.to_string(), (latest.clone(), std::time::Instant::now()));
     }
     latest
+}
+
+/// Client utilise pour lire la redirection des releases.
+///
+/// Les redirections ne sont pas suivies : seule l adresse de la release
+/// interesse, et la page complete n a pas besoin d etre telechargee.
+fn upstream_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(concat!("proxydash/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+/// Version publiee, lue dans la redirection de /releases/latest.
+async fn fetch_latest_redirect(repo: &str) -> Option<String> {
+    let url = format!("https://github.com/{repo}/releases/latest");
+    let response = upstream_client().get(&url).send().await.ok()?;
+    if !response.status().is_redirection() {
+        return None;
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())?;
+    tag_from_url(location)
+}
+
+/// Version publiee, lue dans le flux Atom des releases.
+async fn fetch_latest_atom(client: &reqwest::Client, repo: &str) -> Option<String> {
+    let url = format!("https://github.com/{repo}/releases.atom");
+    let response = client.get(&url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response.text().await.ok()?;
+    let debut = body.find("<entry>")?;
+    let titre = body[debut..].find("<title>")? + debut + "<title>".len();
+    let fin = body[titre..].find("</title>")? + titre;
+    let tag = body[titre..fin].trim();
+    if tag.is_empty() {
+        return None;
+    }
+    Some(clean_version(tag))
+}
+
+/// Version publiee, lue dans l API GitHub.
+async fn fetch_latest_api(client: &reqwest::Client, repo: &str) -> Option<String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let response = match client.get(&url).send().await {
+        Ok(response) => response,
+        Err(failure) => {
+            tracing::debug!("GitHub injoignable pour {repo}: {failure}");
+            return None;
+        }
+    };
+    if !response.status().is_success() {
+        // L API GitHub limite les requetes : on retente plus tard.
+        tracing::debug!("GitHub a refuse la requete pour {repo}: {}", response.status());
+        return None;
+    }
+    let payload = response.json::<serde_json::Value>().await.ok()?;
+    payload
+        .get("tag_name")
+        .and_then(|tag| tag.as_str())
+        .map(|tag| clean_version(tag))
+}
+
+/// Tag de release dans une adresse de redirection.
+fn tag_from_url(location: &str) -> Option<String> {
+    let tag = location.rsplit('/').next()?.trim();
+    if tag.is_empty() {
+        return None;
+    }
+    let cleaned = clean_version(tag);
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
 }
 
 /// Nettoie une version brute pour la comparer et l'afficher.
@@ -824,6 +899,20 @@ mod tests {
         assert_eq!(is_newer("35.0.4", "35.0.5"), Some(false));
         assert_eq!(is_newer("2026.11.1", "2026.8"), Some(true));
         assert_eq!(is_newer("abc", "1.0"), None);
+    }
+
+    #[test]
+    fn un_tag_est_lu_dans_une_adresse_de_redirection() {
+        assert_eq!(
+            tag_from_url("https://github.com/Sonarr/Sonarr/releases/tag/v4.0.20.3014").as_deref(),
+            Some("4.0.20.3014")
+        );
+        assert_eq!(
+            tag_from_url("https://github.com/goauthentik/authentik/releases/tag/version/2026.11.1")
+                .as_deref(),
+            Some("2026.11.1")
+        );
+        assert_eq!(tag_from_url("https://github.com/owner/repo/releases/tag/"), None);
     }
 
     #[test]

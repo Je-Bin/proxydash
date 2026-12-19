@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.0.2**, stable.
+Version **1.0.3**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -169,15 +169,22 @@ interval_seconds = 60
 La version de chaque application est cherchee seule, sans configuration, quand
 l'application l'expose : Nextcloud, Plex, Gitea, authentik, Seerr, Tautulli,
 Headscale, Jellyfin, AdGuard Home. La pastille orange `↑ MAJ` signale une
-version plus recente publiee en amont.
+version plus recente publiee en amont, la pastille verte `a jour` que l'on est
+sur la derniere version. Survolez la version pour voir ce qui est installe et
+ce qui est publie.
 
 Certaines applications ne livrent leur version que derriere leur secret. Il
-faut alors deux lignes de plus dans le bloc du service :
+faut alors une ligne de plus dans le bloc du service :
 
 | Application | Ce qu'il faut | A ajouter |
 |---|---|---|
-| Sonarr, Radarr, Lidarr, Prowlarr | la cle d'API de l'application | `version_url = "http://.../api/v3/system/status"` et `version_header = "X-Api-Key: ..."` |
+| Sonarr, Radarr, Lidarr, Prowlarr, Tautulli | la cle d'API de l'application | `version_header = "X-Api-Key: ..."` |
 | Home Assistant | un jeton d'acces long terme | `ha_url = "http://...:8123"` et `ha_token = "..."` |
+
+La sonde propre a la famille est alors envoyee avec cette cle : la version et
+la pastille de mise a jour apparaissent sans rien changer d'autre. Pour une
+application hors de ces familles, `version_url` et `version_path` permettent
+de designer la reponse a lire.
 
 La version est alors lue dans la configuration de l'instance pour Home
 Assistant, et dans la page d'etat pour les autres. Une application hors ligne

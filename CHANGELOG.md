@@ -2,6 +2,29 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.0.3 - 19 decembre 2026
+
+### Corrections
+
+- Les volumes du cluster sont de nouveau occupes. Les ressources du cluster
+  listent les stockages mais sans leur taille : elle est lue sur chaque noeud,
+  ou l API renvoie total, utilise, disponible et taux d'occupation.
+- La derniere version publiee est lue dans la redirection web des releases
+  GitHub, et non dans son API : l'API limite les requetes sans jeton et
+  repondait 403, ce qui supprimait le badge de mise a jour de toutes les
+  applications. Le flux Atom sert de secours, l API de dernier recours.
+- Une pastille verte signale une application a jour, en plus de la pastille
+  orange de mise a jour. L'infobulle de la version indique la version
+  installee et la derniere version publiee.
+- La version de Proxmox VE est lue sur le noeud quand l'API du cluster ne la
+  donne pas.
+
+### Outils
+
+- Une seule ligne de configuration suffit pour les applications dont l'API
+  est protegee : `version_header = "X-Api-Key: ..."`. La sonde propre a la
+  famille est alors envoyee avec la cle.
+
 ## 1.0.2 - 19 decembre 2026
 
 ### Correction

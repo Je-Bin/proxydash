@@ -15,7 +15,7 @@ use tokio::sync::broadcast;
 
 use crate::error::AppError;
 use crate::proxmox::client::{ProxmoxClient, ProxmoxCredentials};
-use crate::proxmox::types::Task;
+use crate::proxmox::types::{NodeStatus, Task};
 use crate::state::AppState;
 use crate::web;
 
@@ -104,6 +104,26 @@ fn base64_encode(input: &[u8]) -> String {
     crate::util::base64_encode(input)
 }
 
+/// Version de Proxmox VE annoncee par un noeud.
+///
+/// Le noeud repond "pve-manager/7.0-14/9002ab8a" : seule la partie
+/// version est utile.
+fn pve_version(details: &[Result<NodeStatus, AppError>]) -> Option<String> {
+    details.iter().find_map(|result| {
+        let status = result.as_ref().ok()?;
+        let raw = status.pveversion.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let partie = raw.split('/').nth(1).unwrap_or(raw).trim();
+        if partie.is_empty() {
+            None
+        } else {
+            Some(partie.to_string())
+        }
+    })
+}
+
 async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let backend = state.backend();
 
@@ -125,6 +145,16 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             .map(|n| backend.node_status(n.node.as_deref().unwrap_or(""))),
     )
     .await;
+
+    // Les versions recentes de Proxmox ne renvoient pas la version du
+    // cluster : elle est prise sur le noeud, qui annonce "pve-manager/...".
+    let version_cluster: Value = match cluster.version {
+        Some(version) => json!(version),
+        None => match pve_version(&details) {
+            Some(version) => json!(version),
+            None => Value::Null,
+        },
+    };
 
     let task_lists = futures_util::future::join_all(
         nodes
@@ -330,7 +360,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
         },
         "cluster": {
             "name": cluster.name.clone().unwrap_or_else(|| "standalone".to_string()),
-            "version": cluster.version,
+            "version": version_cluster,
             "quorum": cluster.quorum,
             "nodes": cluster.nodes,
             "clusterid": cluster.clusterid,
@@ -1039,6 +1069,19 @@ fn is_write(method: &Method) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn une_version_pve_est_lue_sur_le_noeud() {
+        let details = vec![
+            Err(AppError::NotFound("noeud".to_string())),
+            Ok(NodeStatus {
+                pveversion: "pve-manager/7.0-14/9002ab8a".to_string(),
+                ..Default::default()
+            }),
+        ];
+        assert_eq!(pve_version(&details).as_deref(), Some("7.0-14"));
+        assert_eq!(pve_version(&[]), None);
+    }
     use axum::http::{HeaderName, HeaderValue};
 
     fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {

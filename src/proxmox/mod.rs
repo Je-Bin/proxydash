@@ -6,7 +6,7 @@ use crate::config::ProxmoxConfig;
 use crate::error::AppError;
 use client::ProxmoxClient;
 use demo::DemoCluster;
-use types::{ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, StorageEntry, Task};
+use types::{ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, NodeStorage, StorageEntry, Task};
 
 #[derive(Clone)]
 pub enum Backend {
@@ -98,12 +98,37 @@ impl Backend {
     pub async fn storage(&self) -> Result<Vec<StorageEntry>, AppError> {
         match self {
             Self::Live(c) => {
-                let resources: Vec<ClusterResource> =
-                    c.get_data("/cluster/resources?type=storage").await?;
-                Ok(resources
+                // Les ressources du cluster listent les volumes et leur etat,
+                // mais pas leur occupation : celle-ci est lue sur chaque
+                // noeud, ou l API renvoie total, utilise et disponible.
+                let resources: Vec<ClusterResource> = c
+                    .get_data("/cluster/resources?type=storage")
+                    .await
+                    .unwrap_or_default();
+                let mut entries: Vec<StorageEntry> = resources
                     .into_iter()
                     .map(StorageEntry::from_resource)
-                    .collect())
+                    .collect();
+
+                for node in node_names(c).await {
+                    let volumes: Vec<NodeStorage> = match c
+                        .get_data(&format!("/nodes/{node}/storage"))
+                        .await
+                    {
+                        Ok(volumes) => volumes,
+                        Err(_) => continue,
+                    };
+                    for volume in volumes {
+                        match entries
+                            .iter_mut()
+                            .find(|entry| entry.storage == volume.storage)
+                        {
+                            Some(entry) => entry.merge_volume(&node, &volume),
+                            None => entries.push(StorageEntry::from_volume(&node, volume)),
+                        }
+                    }
+                }
+                Ok(entries)
             }
             Self::Demo(d) => Ok(d.storage()),
             Self::Unavailable => Ok(Vec::new()),
@@ -161,3 +186,25 @@ impl Backend {
         }
     }
 }
+/// Noms des noeuds du cluster.
+///
+/// L API des ressources ne donne pas toujours le nom d un noeud : il est
+/// alors reconstruit a partir de l identifiant.
+async fn node_names(client: &ProxmoxClient) -> Vec<String> {
+    let resources: Vec<ClusterResource> = match client.get_data("/cluster/resources?type=node").await
+    {
+        Ok(resources) => resources,
+        Err(_) => return Vec::new(),
+    };
+    resources
+        .into_iter()
+        .filter_map(|resource| {
+            resource
+                .name
+                .clone()
+                .or_else(|| resource.node.clone())
+                .or_else(|| resource.id.rsplit('/').next().map(str::to_string))
+        })
+        .collect()
+}
+
