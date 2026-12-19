@@ -146,6 +146,7 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             ha_url: None,
             ha_token: None,
             target,
+            verify_tls: None,
             interval_seconds: 60,
             expect_status: None,
             timeout_ms: 5000,

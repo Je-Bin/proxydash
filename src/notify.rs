@@ -45,23 +45,52 @@ impl NotifyConfig {
             Some(parts) => parts,
             None => return false,
         };
-        let now = chrono::Local::now().time();
-        let parse = |text: &str| -> Option<chrono::NaiveTime> {
-            let mut pieces = text.trim().split(':');
-            let hour: u32 = pieces.next()?.parse().ok()?;
-            let minute: u32 = pieces.next().unwrap_or("0").parse().ok()?;
-            chrono::NaiveTime::from_hms_opt(hour % 24, minute % 60, 0)
+        let from = match parse_boundary(from) {
+            Some(boundary) => boundary,
+            None => return false,
         };
-        let (from, to) = match (parse(from), parse(to)) {
-            (Some(from), Some(to)) => (from, to),
-            _ => return false,
+        let to = match parse_boundary(to) {
+            Some(boundary) => boundary,
+            None => return false,
         };
-        let time = now;
-        if from <= to {
-            time >= from && time < to
-        } else {
-            time >= from || time < to
-        }
+        in_quiet_window(from, to, chrono::Local::now().time())
+    }
+}
+
+/// A boundary of the quiet window.
+#[derive(Clone, Debug)]
+struct Boundary {
+    time: chrono::NaiveTime,
+    /// The boundary is 24:00 : it closes the day.
+    end_of_day: bool,
+}
+
+/// Read a "HH:MM" boundary.
+fn parse_boundary(text: &str) -> Option<Boundary> {
+    let mut pieces = text.trim().split(':');
+    let hour: u32 = pieces.next()?.parse().ok()?;
+    let minute: u32 = pieces.next().unwrap_or("0").parse().ok()?;
+    if hour > 24 || minute > 59 {
+        return None;
+    }
+    Some(Boundary {
+        time: chrono::NaiveTime::from_hms_opt(hour % 24, minute, 0)?,
+        end_of_day: hour == 24,
+    })
+}
+
+/// Tell if an hour falls inside a quiet window.
+///
+/// A window that crosses midnight, like "22:00-07:00", stays active
+/// after midnight. A window closing at 24:00 covers the whole day.
+fn in_quiet_window(from: Boundary, to: Boundary, now: chrono::NaiveTime) -> bool {
+    if to.end_of_day {
+        return now >= from.time;
+    }
+    if from.time <= to.time {
+        now >= from.time && now < to.time
+    } else {
+        now >= from.time || now < to.time
     }
 }
 
@@ -69,6 +98,9 @@ impl NotifyConfig {
 #[serde(untagged)]
 enum Body {
     Ntfy {
+        /// The topic is omitted when it is not set: ntfy rejects a null
+        /// value.
+        #[serde(skip_serializing_if = "Option::is_none")]
         topic: Option<String>,
         title: String,
         message: String,
@@ -95,6 +127,9 @@ enum Body {
     },
 }
 
+/// Maximum length of a message, Discord refuses anything longer.
+const MAX_MESSAGE_CHARS: usize = 2000;
+
 fn build(config: &NotifyConfig, service: &str, status: &str, title: &str, message: &str) -> Body {
     let priority = if status == "down" { 5 } else { 3 };
     let tags = if status == "down" {
@@ -102,7 +137,10 @@ fn build(config: &NotifyConfig, service: &str, status: &str, title: &str, messag
     } else {
         vec!["white_check_mark".to_string()]
     };
-    let summary = format!("{} : {}", title, message);
+    let summary: String = format!("{} : {}", title, message)
+        .chars()
+        .take(MAX_MESSAGE_CHARS)
+        .collect();
 
     match config.template.to_lowercase().as_str() {
         "ntfy" => Body::Ntfy {
@@ -142,15 +180,7 @@ pub async fn send(
         return;
     }
 
-    let mut url = config.url.trim().to_string();
-    if config.template.eq_ignore_ascii_case("ntfy") {
-        if let Some(topic) = &config.topic {
-            if !topic.is_empty() && url.ends_with('/') {
-                url = format!("{}{}", url, topic);
-            }
-        }
-    }
-
+    let url = webhook_url(config);
     let mut request = client.post(&url).json(&build(config, service, status, title, message));
     if let Some(header) = &config.header {
         if let Some((name, value)) = header.split_once(':') {
@@ -164,6 +194,150 @@ pub async fn send(
                 tracing::warn!("notification refusee: HTTP {}", response.status());
             }
         }
-        Err(e) => tracing::warn!("notification impossible: {e}"),
+        Err(e) => tracing::warn!(
+            "notification impossible: {}",
+            crate::services::sanitize_error(&e.to_string())
+        ),
+    }
+}
+
+/// Build the URL of the webhook.
+///
+/// The ntfy topic is appended when the URL has no path of its own: a
+/// bare server address would otherwise receive the message.
+fn webhook_url(config: &NotifyConfig) -> String {
+    let mut url = config.url.trim().to_string();
+    if config.template.eq_ignore_ascii_case("ntfy") {
+        if let Some(topic) = &config.topic {
+            if !topic.is_empty() && !has_path(&url) {
+                url = format!("{}/{}", url.trim_end_matches('/'), topic);
+            }
+        }
+    }
+    url
+}
+
+/// Tell if an URL already contains a path.
+fn has_path(url: &str) -> bool {
+    let rest = match url.find("://") {
+        Some(index) => &url[index + 3..],
+        None => url,
+    };
+    match rest.find('/') {
+        Some(slash) => !rest[slash + 1..].trim_matches('/').is_empty(),
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn time(hour: u32, minute: u32) -> chrono::NaiveTime {
+        chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap()
+    }
+
+    #[test]
+    fn quiet_window_over_midnight() {
+        let from = parse_boundary("22:00").unwrap();
+        let to = parse_boundary("07:00").unwrap();
+        assert!(in_quiet_window(from.clone(), to.clone(), time(23, 0)));
+        assert!(in_quiet_window(from.clone(), to.clone(), time(3, 0)));
+        assert!(!in_quiet_window(from, to, time(12, 0)));
+    }
+
+    #[test]
+    fn quiet_window_inside_the_day() {
+        let from = parse_boundary("09:00").unwrap();
+        let to = parse_boundary("18:00").unwrap();
+        assert!(in_quiet_window(from.clone(), to.clone(), time(12, 0)));
+        assert!(!in_quiet_window(from.clone(), to.clone(), time(20, 0)));
+    }
+
+    #[test]
+    fn quiet_window_ending_at_midnight() {
+        let from = parse_boundary("00:00").unwrap();
+        let to = parse_boundary("24:00").unwrap();
+        assert!(in_quiet_window(from.clone(), to.clone(), time(12, 0)));
+        assert!(in_quiet_window(from, to, time(0, 0)));
+    }
+
+    #[test]
+    fn invalid_boundaries_disable_the_quiet_period() {
+        assert!(parse_boundary("abc").is_none());
+        assert!(parse_boundary("25:00").is_none());
+        assert!(parse_boundary("10:70").is_none());
+    }
+
+    #[test]
+    fn ntfy_topic_is_added_to_a_bare_host() {
+        let config = NotifyConfig {
+            enabled: true,
+            url: "http://ntfy.lan".to_string(),
+            template: "ntfy".to_string(),
+            topic: Some("proxydash".to_string()),
+            ..NotifyConfig::default()
+        };
+        assert_eq!(webhook_url(&config), "http://ntfy.lan/proxydash");
+    }
+
+    #[test]
+    fn ntfy_topic_is_not_added_twice() {
+        let config = NotifyConfig {
+            enabled: true,
+            url: "http://ntfy.lan/proxydash".to_string(),
+            template: "ntfy".to_string(),
+            topic: Some("autre".to_string()),
+            ..NotifyConfig::default()
+        };
+        assert_eq!(webhook_url(&config), "http://ntfy.lan/proxydash");
+    }
+
+    #[test]
+    fn ntfy_body_without_topic() {
+        let config = NotifyConfig {
+            template: "ntfy".to_string(),
+            ..NotifyConfig::default()
+        };
+        let body = serde_json::to_value(build(&config, "Sonarr", "down", "titre", "message")).unwrap();
+        assert!(body.get("topic").is_none());
+        assert_eq!(body["priority"], 5);
+        assert_eq!(body["title"], "titre");
+    }
+
+    #[test]
+    fn body_follows_the_template() {
+        let slack = NotifyConfig {
+            template: "slack".to_string(),
+            ..NotifyConfig::default()
+        };
+        let body = serde_json::to_value(build(&slack, "Sonarr", "down", "titre", "message")).unwrap();
+        assert!(body["text"].as_str().unwrap().contains("titre"));
+
+        let discord = NotifyConfig {
+            template: "discord".to_string(),
+            ..NotifyConfig::default()
+        };
+        let body = serde_json::to_value(build(&discord, "Sonarr", "up", "titre", "message")).unwrap();
+        assert!(body["content"].as_str().unwrap().contains("titre"));
+
+        let gotify = NotifyConfig {
+            template: "gotify".to_string(),
+            ..NotifyConfig::default()
+        };
+        let body = serde_json::to_value(build(&gotify, "Sonarr", "up", "titre", "message")).unwrap();
+        assert_eq!(body["priority"], 3);
+        assert_eq!(body["message"], "message");
+    }
+
+    #[test]
+    fn long_messages_are_truncated() {
+        let config = NotifyConfig {
+            template: "discord".to_string(),
+            ..NotifyConfig::default()
+        };
+        let message = "x".repeat(5000);
+        let body = serde_json::to_value(build(&config, "Sonarr", "down", "titre", &message)).unwrap();
+        assert_eq!(body["content"].as_str().unwrap().chars().count(), MAX_MESSAGE_CHARS);
     }
 }

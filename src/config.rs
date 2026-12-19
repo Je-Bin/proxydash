@@ -129,6 +129,12 @@ pub struct ProxmoxConfig {
     pub token_id: String,
     #[serde(default)]
     pub secret: String,
+    /// Identifiant du compte Proxmox, utilise quand aucun jeton n'est fourni.
+    #[serde(default)]
+    pub username: String,
+    /// Mot de passe du compte Proxmox, utilise quand aucun jeton n'est fourni.
+    #[serde(default)]
+    pub password: String,
     #[serde(default = "default_false")]
     pub verify_tls: bool,
     #[serde(default = "default_false")]
@@ -141,6 +147,8 @@ impl Default for ProxmoxConfig {
             endpoint: default_endpoint(),
             token_id: String::new(),
             secret: String::new(),
+            username: String::new(),
+            password: String::new(),
             verify_tls: false,
             demo: false,
         }
@@ -248,6 +256,10 @@ pub struct ServiceConfig {
     /// Probe target: url for http, host:port for tcp, host for dns.
     #[serde(default)]
     pub target: Option<String>,
+    /// Accept an invalid certificate for this application. Off by default:
+    /// the dashboard carries API keys, they must not travel in clear.
+    #[serde(default)]
+    pub verify_tls: Option<bool>,
     #[serde(default = "default_check_interval")]
     pub interval_seconds: u64,
     #[serde(default)]
@@ -278,6 +290,7 @@ impl Default for ServiceConfig {
             ha_url: None,
             ha_token: None,
             target: None,
+            verify_tls: None,
             interval_seconds: default_check_interval(),
             expect_status: None,
             timeout_ms: default_check_timeout(),
@@ -390,6 +403,7 @@ impl CheckConfig {
             ha_url: None,
             ha_token: None,
             target: Some(target),
+            verify_tls: None,
             interval_seconds: self.interval_seconds,
             expect_status: self.expect_status,
             timeout_ms: self.timeout_ms,
@@ -443,6 +457,12 @@ impl Config {
         let mut cfg: Config = toml::from_str(&raw)
             .map_err(|e| crate::error::AppError::Config(format!("{}: {e}", path.display())))?;
 
+        // L'environnement prime sur le fichier, y compris apres un
+        // rechargement a chaud : sans cela, un jeton fourni par
+        // l'environnement serait perdu et les ecritures redevenues
+        // ouvertes.
+        cfg.apply_env();
+
         let legacy = std::mem::take(&mut cfg.checks);
         for check in legacy {
             cfg.services.push(check.into_service());
@@ -472,6 +492,12 @@ impl Config {
         if let Ok(v) = std::env::var("PROXYDASH_SECRET") {
             self.proxmox.secret = v;
         }
+        if let Ok(v) = std::env::var("PROXYDASH_USERNAME") {
+            self.proxmox.username = v;
+        }
+        if let Ok(v) = std::env::var("PROXYDASH_PASSWORD") {
+            self.proxmox.password = v;
+        }
         if let Ok(v) = std::env::var("PROXYDASH_DEMO") {
             self.proxmox.demo = matches!(v.to_lowercase().as_str(), "1" | "true" | "yes");
         }
@@ -489,9 +515,13 @@ impl Config {
         if self.proxmox.endpoint.is_empty() {
             return Ok(());
         }
-        if self.proxmox.token_id.is_empty() || self.proxmox.secret.is_empty() {
+        let has_token = !self.proxmox.token_id.trim().is_empty()
+            && !self.proxmox.secret.trim().is_empty();
+        let has_login = !self.proxmox.username.trim().is_empty()
+            && !self.proxmox.password.is_empty();
+        if !has_token && !has_login {
             return Err(crate::error::AppError::Config(
-                "proxmox.token_id and proxmox.secret are required when an endpoint is set".to_string(),
+                "proxmox.token_id and proxmox.secret, or proxmox.username and proxmox.password, are required when an endpoint is set".to_string(),
             ));
         }
         Ok(())
