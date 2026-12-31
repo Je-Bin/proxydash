@@ -282,6 +282,69 @@ fn is_table_header(trimmed: &str) -> bool {
     trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() > 1
 }
 
+/// Retire du preambule le bloc `[[checks]]` portant ce nom.
+///
+/// Un point de controle est expose comme une application : modifie ou
+/// supprime depuis l'interface, son bloc doit disparaitre du fichier, sinon
+/// la modification ajoutait un second bloc et la tuile existait deux fois,
+/// ou la suppression ne faisait rien.
+fn take_check_block(preamble: &str, name: &str) -> (String, Option<String>) {
+    let mut out = String::new();
+    let mut current: Option<String> = None;
+    let mut found: Option<String> = None;
+
+    for line in preamble.lines() {
+        let trimmed = line.trim();
+
+        if trimmed == "[[checks]]" {
+            if let Some(block) = current.take() {
+                if found.is_none() && service_name(&block).as_deref() == Some(name) {
+                    found = Some(block);
+                } else {
+                    out.push_str(&block);
+                }
+            }
+            current = Some(String::from("\n[[checks]]\n"));
+            continue;
+        }
+
+        let is_sub = trimmed.starts_with("[[checks.");
+        if is_table_header(trimmed) && !is_sub {
+            if let Some(block) = current.take() {
+                if found.is_none() && service_name(&block).as_deref() == Some(name) {
+                    found = Some(block);
+                } else {
+                    out.push_str(&block);
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+
+        match current.as_mut() {
+            Some(block) => {
+                block.push_str(line);
+                block.push('\n');
+            }
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+
+    if let Some(block) = current.take() {
+        if found.is_none() && service_name(&block).as_deref() == Some(name) {
+            found = Some(block);
+        } else {
+            out.push_str(&block);
+        }
+    }
+
+    (out, found)
+}
+
 /// Split the file into the preamble and the service blocks.
 ///
 /// Everything that is not an application goes to the preamble, in the order
@@ -389,7 +452,7 @@ pub fn upsert_renamed(
 ) -> Result<(), String> {
     let _guard = write_lock();
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let (preamble, mut blocks) = split(&text);
+    let (mut preamble, mut blocks) = split(&text);
     let rendered = render_service(service);
 
     let cible = previous_name.unwrap_or(service.name.as_str());
@@ -399,6 +462,16 @@ pub fn upsert_renamed(
             *block = attach_comments(&rendered, block);
             replaced = true;
             break;
+        }
+    }
+    if !replaced {
+        // Un point de controle modifie devient une application : son bloc
+        // [[checks]] est remplace, sinon la tuile existait deux fois.
+        let (reste, check) = take_check_block(&preamble, cible);
+        if let Some(block) = check {
+            preamble = reste;
+            blocks.push(attach_comments(&rendered, &block));
+            replaced = true;
         }
     }
     if !replaced {
@@ -479,7 +552,7 @@ pub fn set_proxmox(path: &Path, proxmox: &ProxmoxConfig) -> Result<(), String> {
 pub fn remove(path: &Path, name: &str) -> Result<bool, String> {
     let _guard = write_lock();
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let (preamble, blocks) = split(&text);
+    let (mut preamble, blocks) = split(&text);
     let mut kept: Vec<String> = Vec::new();
     let mut removed = false;
     for block in blocks {
@@ -488,6 +561,15 @@ pub fn remove(path: &Path, name: &str) -> Result<bool, String> {
             continue;
         }
         kept.push(block);
+    }
+    if !removed {
+        // Un point de controle supprime depuis l'interface doit disparaitre
+        // du fichier, lui aussi.
+        let (reste, check) = take_check_block(&preamble, name);
+        if check.is_some() {
+            preamble = reste;
+            removed = true;
+        }
     }
     if !removed {
         return Ok(false);
@@ -608,6 +690,52 @@ mod tests {
         assert!(!out.contains("https://vieux"));
         assert_eq!(out.matches("[proxmox]").count(), 1);
         assert!(out.contains("Sonarr"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn avec_checks() -> &'static str {
+        "# entete du fichier\n[server]\nport = 8080\n\n[[services]]\nname = \"Sonarr\"\nurl = \"http://sonarr.lan/\"\n\n# Un point de controle, sans tuile.\n[[checks]]\nname = \"Passerelle\"\nkind = \"tcp\"\nhost = \"192.0.2.1\"\nport = 443\ninterval_seconds = 30\n\n[[checks]]\nname = \"NAS\"\nkind = \"dns\"\nhost = \"nas.lan\"\ninterval_seconds = 120\n"
+    }
+
+    #[test]
+    fn un_point_de_controle_modifie_n_est_pas_duplique() {
+        let dir = std::env::temp_dir().join(format!("proxydash-cfg-checks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("proxydash.toml");
+        std::fs::write(&path, avec_checks()).unwrap();
+
+        let mut service = ServiceConfig::default();
+        service.name = "Passerelle".to_string();
+        service.url = Some("http://192.0.2.1".to_string());
+        upsert_renamed(&path, &service, Some("Passerelle")).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        // Une seule entree portant ce nom, et plus de bloc [[checks]] pour lui.
+        assert_eq!(text.matches("name = \"Passerelle\"").count(), 1);
+        assert!(text.contains("[[services]]\nname = \"Passerelle\""));
+        // L'autre point de controle et le commentaire sont intacts.
+        assert!(text.contains("name = \"NAS\""));
+        assert_eq!(text.matches("[[checks]]").count(), 1);
+        assert!(text.contains("# Un point de controle, sans tuile."));
+        assert!(text.contains("name = \"Sonarr\""));
+        validate(&text).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn un_point_de_controle_supprime_disparait() {
+        let dir = std::env::temp_dir().join(format!("proxydash-cfg-checks2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("proxydash.toml");
+        std::fs::write(&path, avec_checks()).unwrap();
+
+        assert!(remove(&path, "Passerelle").unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("Passerelle"));
+        assert!(text.contains("name = \"NAS\""));
+        assert!(text.contains("name = \"Sonarr\""));
+        // Un nom absent ne retire rien.
+        assert!(!remove(&path, "Inconnu").unwrap());
         std::fs::remove_dir_all(&dir).ok();
     }
 

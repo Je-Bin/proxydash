@@ -2,6 +2,17 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.1.3 - 31 decembre 2026
+
+### Corrections
+
+- Un point de controle (`[[checks]]`) modifie depuis l'interface ne cree
+  plus de doublon : son bloc est remplace par l'application correspondante.
+  Jusqu'ici la modification ajoutait un bloc `[[services]]` et la tuile
+  apparaissait deux fois.
+- Un point de controle supprime depuis l'interface disparait vraiment du
+  fichier : la suppression ne retirait que les blocs `[[services]]` et
+  repondait que rien n'avait ete supprime.
 ## 1.1.2 - 31 decembre 2026
 
 ### Interface
