@@ -2,6 +2,28 @@
 
 All notable changes to Proxydash are documented in this file.
 
+## 1.4.3 - 31 December 2026
+
+The DOM tests no longer need a dependency. The harness that runs the
+interface is now written for this repository, and the project is back to a
+single tool: node, with nothing to install.
+
+### Maintenance
+
+- **`tests/helpers/minidom.js`** is a small DOM: an HTML parser, a tree,
+  a selector engine, events that bubble to the document, the timers and the
+  storage. The page of `static/index.html` is built from it, then
+  `lib.js` and `app.js` run in it as they do in the browser.
+- **`tests/minidom.test.js`** checks the harness itself: the parser, the
+  selectors, the events, the storage.
+- **The dependency is gone**: no `package.json`, no `package-lock.json`, no
+  `npm ci` in the CI. `node --test tests/*.test.js` is enough.
+- The 24 behaviour tests do not change: they were written against the
+  interface, not against a particular DOM.
+
+The harness is not a browser: no layout, no CSS cascade, no loading of
+resources. The interface is checked on its behaviour, not on its rendering.
+
 ## 1.4.2 - 31 December 2026
 
 The interface now has DOM tests. The drawer, the palette, the polling and the

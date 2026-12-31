@@ -26,8 +26,5 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
-      - name: Dependances de test
-        run: npm ci --ignore-scripts
       - name: Tests de l'interface
         run: node --test tests/*.test.js

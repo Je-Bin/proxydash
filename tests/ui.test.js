@@ -1,8 +1,8 @@
 /* Tests de l'interface : les fonctions pures.
  *
  * Le runner est celui de node, sans aucune dependance a installer.
- * Les tests de comportement (tests/dom.test.js) utilisent jsdom : c est une
- * dependance de developpement, installee par npm ci.
+ * Les tests de comportement (tests/dom.test.js) utilisent le harnais DOM
+ * ecrit pour ce depot (tests/helpers/minidom.js).
  *   node --test tests/*.test.js
  */
 'use strict';

@@ -2,19 +2,19 @@
 
 /* Harnais des tests DOM.
  *
- * jsdom construit une vraie page : le HTML de static/index.html, puis
- * lib.js et app.js executes comme dans le navigateur. Le serveur est simule
+ * La page est construite a partir de static/index.html, lib.js et app.js
+ * y sont executes comme dans le navigateur, le serveur est simule
  * (fetch remplace par des reponses preparees) et les minuteries sont
  * enregistrees : un test declenche le sondage quand il le veut, sans
  * attendre les dix secondes du serveur.
  *
- * jsdom est une dependance de developpement : elle n'entre ni dans le
- * binaire Rust, ni dans les fichiers servis au navigateur.
+ * Le DOM vient de tests/helpers/minidom.js : un harnais ecrit pour ce
+ * depot, sans aucune dependance a installer.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { JSDOM, VirtualConsole } = require('jsdom');
+const minidom = require('./minidom.js');
 
 const racine = path.join(__dirname, '..', '..');
 
@@ -26,7 +26,7 @@ function service(overrides) {
       name: 'Nextcloud',
       group: 'Stockage',
       description: 'Fichiers et agenda',
-      icon: '☁️',
+      icon: '\u2601\ufe0f',
       url: 'https://nextcloud.lan',
       status: 'up',
       latency_ms: 42,
@@ -54,7 +54,7 @@ function service(overrides) {
 function vueParDefaut() {
   return {
     alerts: [],
-    categories: [{ name: 'Stockage', icon: '☁️', color: '#22d3ee' }],
+    categories: [{ name: 'Stockage', icon: '\u2601\ufe0f', color: '#22d3ee' }],
     cluster: { name: 'infra', nodes: 1, quorum: 1, version: '9.3.1' },
     groups: [{ name: 'Stockage', count: 1 }, { name: 'Media', count: 1 }],
     guests: [
@@ -118,7 +118,7 @@ function vueParDefaut() {
         name: 'Radarr',
         group: 'Media',
         description: 'Films et series',
-        icon: '🎬',
+        icon: '\ud83c\udfac',
         url: '',
         status: 'down',
         latency_ms: null,
@@ -159,7 +159,7 @@ function servicesParDefaut() {
       name: 'Nextcloud',
       url: 'https://nextcloud.lan',
       group: 'Stockage',
-      icon: '☁️',
+      icon: '\u2601\ufe0f',
       description: 'Fichiers et agenda',
       check: 'http',
       target: 'https://nextcloud.lan',
@@ -233,89 +233,43 @@ function creerDom(options) {
   };
 
   const html = fs.readFileSync(path.join(racine, 'static', 'index.html'), 'utf8');
-  const virtualConsole = new VirtualConsole();
-  virtualConsole.on('jsdomError', (err) => {
-    const message = err && err.message ? err.message : String(err);
-    /* La navigation d'un lien telecharge n'existe pas dans jsdom : ce n'est
-       pas une erreur de l'application. */
-    if (message.indexOf('Not implemented: navigation') !== -1) return;
-    etat.erreurs.push(message);
-  });
 
-  const dom = new JSDOM(html, {
-    url: 'http://127.0.0.1:8080/',
-    runScripts: 'dangerously',
-    pretendToBeVisual: true,
-    virtualConsole,
-    beforeParse(window) {
-      let compteur = 0;
-      const inscrire = (fn, delai, type) => {
-        const entree = { id: ++compteur, fn, delai, type: type, annule: false };
-        etat.minuteries.push(entree);
-        return entree;
-      };
-      window.setTimeout = (fn, delai) => inscrire(fn, delai, 'timeout').id;
-      window.setInterval = (fn, delai) => inscrire(fn, delai, 'interval').id;
-      const annuler = (id) => {
-        const entree = etat.minuteries.find((item) => item.id === id);
-        if (entree) entree.annule = true;
-      };
-      window.clearTimeout = annuler;
-      window.clearInterval = annuler;
+  const fetchSimule = (url, optionsRequete) => {
+    const requete = optionsRequete || {};
+    const chemin = String(url).split('?')[0];
+    const entree = {
+      url: String(url),
+      chemin: chemin,
+      methode: (requete.method || 'GET').toUpperCase(),
+      corps: requete.body === undefined ? null : requete.body,
+      entetes: requete.headers || {},
+    };
+    etat.requetes.push(entree);
+    const reponse = reponsePour(entree, opts.reponses);
+    if (reponse.differe) {
+      return new Promise((resolve) => {
+        etat.enAttente.push({
+          url: entree.url,
+          chemin: entree.chemin,
+          corps: reponse.corps,
+          resoudre: () => resolve(fauxReponse(reponse.statut, reponse.corps)),
+        });
+      });
+    }
+    return Promise.resolve(fauxReponse(reponse.statut, reponse.corps));
+  };
 
-      window.confirm = (message) => {
-        etat.confirmations.push(message);
-        return opts.confirm !== false;
-      };
-      window.open = (url, cible, features) => {
-        etat.ouvertures.push({ url: url, cible: cible, features: features });
-        return null;
-      };
-      window.URL.createObjectURL = () => 'blob:proxydash';
-      window.URL.revokeObjectURL = () => {};
-      window.Element.prototype.scrollIntoView = function () {};
+  const ouvrir = (url, cible, features) => {
+    etat.ouvertures.push({ url: url, cible: cible, features: features });
+    return null;
+  };
 
-      window.fetch = (url, optionsRequete) => {
-        const requete = optionsRequete || {};
-        const chemin = String(url).split('?')[0];
-        const entree = {
-          url: String(url),
-          chemin: chemin,
-          methode: (requete.method || 'GET').toUpperCase(),
-          corps: requete.body === undefined ? null : requete.body,
-          entetes: requete.headers || {},
-        };
-        etat.requetes.push(entree);
-        const reponse = reponsePour(entree, opts.reponses);
-        if (reponse.differe) {
-          return new Promise((resolve) => {
-            etat.enAttente.push({
-              url: entree.url,
-              chemin: entree.chemin,
-              corps: reponse.corps,
-              resoudre: () => resolve(fauxReponse(reponse.statut, reponse.corps)),
-            });
-          });
-        }
-        return Promise.resolve(fauxReponse(reponse.statut, reponse.corps));
-      };
-    },
-  });
+  const confirmer = (message) => {
+    etat.confirmations.push(message);
+    return opts.confirm !== false;
+  };
 
-  const window = dom.window;
-  const document = window.document;
-
-  if (opts.settings) {
-    window.localStorage.setItem('proxydash.settings', JSON.stringify(opts.settings));
-  }
-
-  /* Les scripts de la page ne sont pas telecharges : on injecte le code
-     reel du depot, dans l'ordre du HTML (lib.js puis app.js). */
-  for (const fichier of ['lib.js', 'app.js']) {
-    const script = document.createElement('script');
-    script.textContent = fs.readFileSync(path.join(racine, 'static', fichier), 'utf8');
-    document.body.appendChild(script);
-  }
+  const page = creerPageMini(html, opts, etat, fetchSimule, ouvrir, confirmer);
 
   const attendre = async (condition, message, tours) => {
     const limite = tours || 300;
@@ -327,9 +281,9 @@ function creerDom(options) {
   };
 
   return {
-    dom: dom,
-    window: window,
-    document: document,
+    dom: page,
+    window: page.window,
+    document: page.document,
     etat: etat,
     requetes: (chemin) => etat.requetes.filter((requete) => requete.chemin === chemin),
     /* Les intervalles actifs du tableau de bord : ni les minuteries
@@ -340,9 +294,32 @@ function creerDom(options) {
           entree.type === 'interval' && !entree.annule && entree.delai !== DELAI_THEME,
       ),
     attendre: attendre,
-    /* laisse passer les promesse en cours */
+    /* laisse passer les promesses en cours */
     tick: () => new Promise((resolve) => setImmediate(resolve)),
-    fermer: () => window.close(),
+    fermer: () => page.fermer(),
+  };
+}
+
+/* Le harnais maison : une page maison, un contexte isole. */
+function creerPageMini(html, opts, etat, fetchSimule, ouvrir, confirmer) {
+  const page = minidom.creerPage(html, {
+    chemin: opts.chemin || '/',
+    fetch: fetchSimule,
+    open: ouvrir,
+    confirm: confirmer,
+  });
+  if (opts.settings) {
+    page.window.localStorage.setItem('proxydash.settings', JSON.stringify(opts.settings));
+  }
+  etat.minuteries = page.minuteries.liste;
+  for (const fichier of ['lib.js', 'app.js']) {
+    const source = fs.readFileSync(path.join(racine, 'static', fichier), 'utf8');
+    page.executer(source, fichier);
+  }
+  return {
+    window: page.window,
+    document: page.document,
+    fermer: () => {},
   };
 }
 
@@ -350,22 +327,35 @@ function creerDom(options) {
 function cliquer(window, element) {
   if (element && typeof element.focus === 'function') element.focus();
   element.dispatchEvent(
-    new window.MouseEvent('click', { bubbles: true, cancelable: true, view: window }),
+    creerEvenementSouris(window, 'click', { bubbles: true, cancelable: true }),
   );
 }
 
 function taper(window, element, texte) {
   element.value = texte;
-  element.dispatchEvent(new window.Event('input', { bubbles: true }));
+  element.dispatchEvent(creerEvenement(window, 'input', { bubbles: true }));
 }
 
 function frappe(window, element, cle, options) {
   element.dispatchEvent(
-    new window.KeyboardEvent(
+    creerEvenementClavier(
+      window,
       'keydown',
       Object.assign({ key: cle, bubbles: true, cancelable: true }, options || {}),
     ),
   );
+}
+
+function creerEvenement(window, type, options) {
+  return new minidom.Evenement(type, options);
+}
+
+function creerEvenementSouris(window, type, options) {
+  return new minidom.EvenementSouris(type, options);
+}
+
+function creerEvenementClavier(window, type, options) {
+  return new minidom.EvenementClavier(type, options);
 }
 
 module.exports = {

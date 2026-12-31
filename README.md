@@ -667,19 +667,26 @@ Two tests watch the structure itself: the pure functions must not be defined
 twice, and the library must be loaded before the main script.
 
 The **behaviours** live in `tests/dom.test.js`: the page of
-`static/index.html` is built by [jsdom](https://github.com/jsdom/jsdom),
-`lib.js` and `app.js` run in it as they do in the browser, the server is
-replaced by prepared answers and the timers are recorded -- a test triggers
-the polling when it wants to, without waiting. They cover the drawer, the
-palette, the polling and the management of the applications.
+`static/index.html` is built by `tests/helpers/minidom.js`, a small DOM
+written for this repository -- an HTML parser, a tree, a selector engine and
+events that bubble to the document. `lib.js` and `app.js` run in it as
+they do in the browser, the server is replaced by prepared answers and the
+timers are recorded, so a test triggers the polling when it wants to,
+without waiting. They cover the drawer, the palette, the polling and the
+management of the applications.
 
-jsdom is a **development dependency**, pinned and installed by `npm ci`: it
-never enters the Rust binary, nor the files served to the browser.
+`tests/minidom.test.js` checks the harness itself: the parser, the
+selectors, the events.
+
+**No dependency to install.** The runner is the one of node, and the DOM is
+part of the repository.
 
 ~~~bash
-npm ci
 node --test tests/*.test.js
 ~~~
+
+The harness is not a browser: no layout, no CSS cascade, no loading of
+resources. The interface is checked on its behaviour, not on its rendering.
 
 ## Verification of the code
 

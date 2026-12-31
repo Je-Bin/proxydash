@@ -4,8 +4,9 @@
  *
  *   node --test tests/*.test.js
  *
- * Chaque test construit sa propre page (jsdom) : un tiroir ouvert ou une
- * palette affichee n'emporte pas sur le test suivant.
+ * Chaque test construit sa propre page (le harnais de
+ * tests/helpers/minidom.js) : un tiroir ouvert ou une palette affichee
+ * n'emporte pas sur le test suivant.
  */
 
 const test = require('node:test');
@@ -55,8 +56,13 @@ test('le bouton d information ouvre le tiroir du service', async (t) => {
   assert.strictEqual(document.querySelector('#drawer-title').textContent, 'Nextcloud');
   assert.ok(document.body.classList.contains('modal-open'), 'le fond doit etre bloque');
   assert.strictEqual(document.querySelector('#scrim').hidden, false);
-  /* le focus part sur le bouton de fermeture */
-  assert.strictEqual(document.activeElement, document.querySelector('#drawer-close'));
+  /* le focus part sur le bouton de fermeture.
+     Les elements ne sont pas compares avec strictEqual : node comparerait
+     leur structure et le diff serait interminable. */
+  assert.ok(
+    document.activeElement === document.querySelector('#drawer-close'),
+    'le focus doit etre sur le bouton de fermeture',
+  );
   /* le contenu du service est affiche */
   const corps = document.querySelector('#drawer-body').textContent;
   assert.ok(corps.includes('Fichiers et agenda'));
@@ -81,7 +87,7 @@ test('le tiroir se referme avec Echap et rend le focus', async (t) => {
   assert.strictEqual(document.querySelector('#scrim').hidden, true);
   assert.ok(!document.body.classList.contains('modal-open'), 'le fond doit etre libere');
   /* le focus revient sur ce qui a ouvert le tiroir */
-  assert.strictEqual(document.activeElement, bouton);
+  assert.ok(document.activeElement === bouton, 'le focus doit revenir sur le bouton');
 });
 
 test('le bouton de fermeture referme le tiroir', async (t) => {
@@ -182,7 +188,10 @@ test('la palette s ouvre et liste services, machines et noeuds', async (t) => {
   cliquer(window, document.querySelector('#search-btn'));
   await harnais.attendre(() => document.querySelector('#palette').hidden === false, 'la palette ne s est pas ouverte');
 
-  assert.strictEqual(document.activeElement, document.querySelector('#palette-input'));
+  assert.ok(
+    document.activeElement === document.querySelector('#palette-input'),
+    'le focus doit etre dans le champ de la palette',
+  );
   const lignes = document.querySelectorAll('.palette-row');
   assert.strictEqual(lignes.length, 4, 'deux services, une machine et un noeud');
   const texte = document.querySelector('#palette-results').textContent;
@@ -376,7 +385,10 @@ test('l entree de gestion n apparait que si la configuration est modifiable', as
   const lectureSeule = await pret(
     page(t, { reponses: { '/api/config': { corps: { writable: false, path: '/etc/proxydash/proxydash.toml' } } } }),
   );
-  assert.strictEqual(lectureSeule.document.querySelector('#nav [data-nav="manage"]'), null);
+  assert.ok(
+    lectureSeule.document.querySelector('#nav [data-nav="manage"]') === null,
+    'la gestion ne doit pas etre proposee quand la configuration est figee',
+  );
 
   const modifiable = await pret(page(t));
   assert.ok(modifiable.document.querySelector('#nav [data-nav="manage"]'), 'la gestion doit etre proposee');
