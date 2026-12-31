@@ -2,6 +2,32 @@
 
 All notable changes to Proxydash are documented in this file.
 
+## 1.4.0 - 31 December 2026
+
+The dashboard now shows the backups: the datastores and the space they still
+have, the recent runs, and -- with a read only token on the backup server --
+the last backup of every machine.
+
+### New
+
+- **A backups view** in the sidebar: the backup datastores with the space
+  they still have, then the recent backup runs with their status and their
+  duration.
+- **The coverage of every machine**, when the backup server is configured:
+  the last backup, its age, the number of snapshots and the size. A machine
+  never backed up, or backed up more than eight days ago, stands out.
+- **A `[pbs]` section** in the configuration: the endpoint, the API token,
+  the datastore and the TLS check. A read only token is enough.
+- The route `GET /api/backups` answers the same thing.
+
+The cluster API is not enough on its own: since Proxmox VE 9.3 it exposes
+neither the snapshots nor the backup jobs, and the backup tasks it does
+expose only cover a few days.
+
+### Tests
+
+124 tests, 119 in 1.3.0.
+
 ## 1.3.0 - 31 December 2026
 
 Fewer false outages, alerts that can be silenced and grouped, a configuration
