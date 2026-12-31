@@ -1,103 +1,140 @@
 # Proxydash
 
-**Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
+[![release](https://github.com/Je-Bin/proxydash/actions/workflows/release.yml/badge.svg)](https://github.com/Je-Bin/proxydash/actions/workflows/release.yml)
+[![Latest Release](https://img.shields.io/github/v/release/Je-Bin/proxydash)](https://github.com/Je-Bin/proxydash/releases/latest)
+[![License](https://img.shields.io/github/license/Je-Bin/proxydash)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.75%2B-blue)](https://www.rust-lang.org)
+[![Binary](https://img.shields.io/badge/binary-3.4%20MiB-brightgreen)](https://github.com/Je-Bin/proxydash/releases/latest)
+[![RAM](https://img.shields.io/badge/RAM-~10%20MiB-blue)](https://github.com/Je-Bin/proxydash/releases/latest)
+
+**Dashy's replacement for your self-hosted services — in Rust, in a single 3.4 MiB binary.**
 
 Version **1.1.3**, stable.
 
-Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
-categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
-l'executable, il n'y a ni Node.js, ni base de donnees, ni CDN a l'execution. Sur un LXC de votre
-Proxmox, il se lance, ca suffit.
+Proxydash is a collector's dashboard like Dashy: one tile per application, categories, search, favourites. But written in Rust, the interface is embedded in the executable: no Node.js, no database, no CDN at runtime. On an LXC of your Proxmox, it starts, and that is all. It also supervises the cluster that hosts it: nodes, virtual machines and containers, started and stopped from the same screen, next to your applications.
 
 | | Dashy | Proxydash |
 |---|---|---|
-| Runtime | Node.js + Vue | Binaire statique Rust |
-| Poids | ~120 Mo d'image, ~80 Mo de RAM | 3,4 Mo de binaire, ~10 Mio de RAM |
-| Dependances reseau | CDN possibles | 100 % hors ligne |
-| Widgets "live" | CORS a regler | Requetes faites par le serveur, aucun CORS |
-| Surveillance | plugins | HTTP / TCP / DNS natifs, alertes, SSE |
-| Authentification | reverse proxy | basique HTTP integree |
-| Installation | Node + build | un binaire, un fichier TOML |
+| Runtime | Node.js + Vue | Static Rust binary |
+| Weight | ~120 MiB image, ~80 MiB RAM | 3.4 MiB binary, ~10 MiB RAM |
+| Network dependencies | possible CDNs | 100 % offline |
+| "Live" widgets | CORS to configure | Requests made by the server, no CORS |
+| Monitoring | plugins | native HTTP / TCP / DNS, alerts, SSE |
+| Authentication | reverse proxy | built-in basic authentication |
+| Installation | Node + build | one binary, one TOML file |
 
-## Ce que Proxydash fait mieux que Dashy
+## What Proxydash does better than Dashy
 
-- **Les vraies icones, sans les configurer.** Dashy exige une URL d'image ou une police
-  d'icones par tuile. Proxydash lit la page de chaque application, recupere son
-  `apple-touch-icon` (donc la vraie icône, en haute résolution), la sert lui-meme
-  (cache de 12 h) et ne tombe sur l'emoji ou le monogramme qu'en dernier recours.
-- **Versions detectees toutes seules.** La version de chaque application est cherchee
-  sans configuration : sondes propres a chaque famille d'applications, puis analyse
-  de la page HTML quand l'API est protegee par une cle. La tuile affiche le badge
-  `v3.5.2`, la pastille orange `↑ MAJ` signale qu'une version plus recente est
-  publiee, la pastille verte `Up to date` que l'application est a jour. Le detail
-  de l'application indique la source de la version.
-- **Les mises a jour regroupees.** Le volet de gauche ouvre sur les applications,
-  puis sur les mises a jour, qui ne montrent que celles a mettre a jour, puis sur
-  le cluster, les favoris, les incidents, le rapport et la gestion. Les
-  categories du labo restent en bas, dans l'ordre que vous avez choisi.
-- **Des widgets qui marchent.** Dashy bloque sur CORS quand une application expose une API.
-  Proxydash appelle les API depuis le serveur : Nextcloud, Sonarr, Pi-hole, Uptime Kuma,
-  Home Assistant... affichent leurs chiffres sans configuration CORS.
-- **Sondeurs integres.** HTTP, TCP et DNS par service, avec latence, taux de disponibilite et
-  historique. Pas de plugin a installer.
-- **Alertes.** Service en panne, noeud hors ligne, stockage plein : liste calculee cote serveur,
-  poussee en direct vers le navigateur (SSE) et notification native possible.
-- **Vue Proxmox en bonus.** Le cluster que heberge le dashboard est supervise dans le meme
-  ecran, avec demarrage et arret des VM et conteneurs en un clic.
-- **Vue Problemes.** Un seul clic dans la barre laterale pour n'afficher que les services
-  en panne, avec un point de sante sur chaque categorie.
-- **Tuiles réordonnables.** Glisse-depose pour remettre tes applications dans l'ordre
-  que tu veux : l'ordre est memorise dans le navigateur.
-- **Rafraichissement au choix.** 5, 10, 30 ou 60 secondes, reglage dans les parametres.
-- **Gestion depuis l'interface.** Ajouter, renommer, deplacer et supprimer une tuile sans
-  toucher au fichier : le TOML est reecrit bloc par bloc, **vos commentaires sont conserves**.
-- **Historique des incidents.** Chaque passage en panne est horodate et duree, avec une
-  vue par service et une vue globale.
-- **Heatmap de disponibilite.** 7 jours en 7 lignes de 24 heures, plus une vue 24 h, par service.
-- **Notifications webhook.** Un seule URL pour ntfy, Slack, Discord ou Gotify, envoyee a
-  chaque changement d'etat.
-- **Mode TV (kiosque).** `/kiosk` affiche une grande grille plein ecran, ideale pour un
-  ecran de salon.
-- **Fait pour le mobile.** Navigation en bandeau defilant, barre compacte, cibles
-  tactiles de 42 px, liste dense et tiroirs en pleine largeur.
-- **Filtres multi-criteres.** Etat, categorie et tag se combinent avec la recherche.
-- **Rapport de disponibilite.** Disponibilite, nombre d'incidents et temps d'indisponibilite
-  par service sur le mois, exportable en CSV.
-- **Relancer un conteneur depuis la tuile.** Une application declare son hote
-  (`proxmox_guest = "maison-lxc"`) et la tuile propose alors de le redemarrer via l'API
-  Proxmox.
-- **Page de statut privee.** `/status` affiche la sante de tous les services dans une page
-  dediee, protegee comme le reste.
-- **Theme automatique et contraste eleve.** Le theme suit l'heure du jour, un mode contraste
-  eleve est disponible pour les ecrans de salon.
-- **Resume matinal.** Chaque matin, le webhook recoit le recapitulatif des pannes de la nuit.
-- **Categories colorees.** Chaque categorie peut avoir sa propre icone et sa couleur, dans
-  la barre laterale et au-dessus des groupes.
-- **Latence ICMP.** Une sonde `check = "icmp"` mesure le temps de reponse reseau, ce qui
-  distingue une panne reseau d'une panne applicative.
-- **Authentification basique integree.** Plus besoin d'un reverse proxy devant le dashboard.
-- **Compte minuscule.** 3,4 Mo de binaire et ~10 Mio de RAM resident avec 28 applications
-  supervisées, contre ~120 Mo d'image et ~80 Mo de RAM pour Dashy.
-- **Interface 100 % locale.** Aucun appel vers internet, aucune police distante, aucun script
-  tiers. Fonctionne hors ligne, sur un vieux NAS, dans un LXC sans privileges.
+- **The real icons, without configuring them.** Dashy wants an image URL or an
+  icon font per tile. Proxydash reads the home page of each application,
+  picks up its `apple-touch-icon` (so the real icon, in high resolution),
+  serves it itself (12 h cache) and only falls back to the emoji or the
+  monogram as a last resort.
+- **Versions detected on their own.** The version of each application is
+  looked up without any configuration: family-specific probes, then HTML page
+  analysis when the API is protected by a key. The tile shows the badge
+  `v3.5.2`, the orange `↑ UPDATE` badge signals that a more recent version
+  is published, the green `Up to date` badge that the application is
+  current. The application details state where the version comes from.
+- **Updates grouped together.** The sidebar opens on the applications, then on
+  the updates, which only show the ones to upgrade, then on the cluster, the
+  favourites, the incidents, the report and the management. The lab
+  categories stay at the bottom, in the order you chose.
+- **Widgets that work.** Dashy stops on CORS when an application exposes an
+  API. Proxydash calls the APIs from the server: Nextcloud, Sonarr, Pi-hole,
+  Uptime Kuma, Home Assistant... show their numbers without any CORS setup.
+- **Built-in probes.** HTTP, TCP and DNS per service, with latency, uptime
+  ratio and history. No plugin to install.
+- **Alerts.** Service down, node offline, storage full: the list is computed
+  server side, pushed live to the browser (SSE) and native notification
+  possible.
+- **Proxmox view as a bonus.** The cluster that hosts the dashboard is
+  supervised on the same screen, with start and stop of VMs and containers in
+  one click.
+- **Troubleshooting view.** One click in the sidebar to show only the failing
+  services, with a health dot on every category.
+- **Reorderable tiles.** Drag and drop to put your applications in the order
+  you want: the order is remembered in the browser.
+- **Refresh on your terms.** 5, 10, 30 or 60 seconds, set in the settings.
+- **Management from the interface.** Add, rename, move and delete a tile
+  without touching the file: the TOML is rewritten block by block, **your
+  comments are kept**.
+- **Incident history.** Every outage is timestamped and timed, with a view per
+  service and a global view.
+- **Availability heatmap.** 7 days in 7 rows of 24 hours, plus a 24 h view,
+  per service.
+- **Webhook notifications.** A single URL for ntfy, Slack, Discord or Gotify,
+  sent on every state change.
+- **TV mode (kiosk).** `/kiosk` shows a large full screen grid, ideal for a
+  living room screen.
+- **Made for mobile.** Scrolling top bar, compact bar, 42 px touch targets,
+  dense list and full width drawers.
+- **Multi-criteria filters.** State, category and tag combine with the
+  search.
+- **Availability report.** Availability, number of incidents and downtime per
+  service over the month, exportable to CSV.
+- **Restart a container from the tile.** An application declares its host
+  (`proxmox_guest = "maison-lxc"`) and the tile then offers to restart it
+  through the Proxmox API.
+- **Private status page.** `/status` shows the health of every service on a
+  dedicated page, protected like the rest.
+- **Automatic theme and high contrast.** The theme follows the time of day, a
+  high contrast mode is available for living room screens.
+- **Morning summary.** Every morning, the webhook receives the recap of the
+  night's outages.
+- **Coloured categories.** Every category can have its own icon and colour,
+  in the sidebar and above the groups.
+- **ICMP latency.** A `check = "icmp"` probe measures the network response
+  time, which tells a network outage from an application outage.
+- **Built-in basic authentication.** No more reverse proxy in front of the
+  dashboard.
+- **Small footprint.** 3.4 MiB binary and ~10 MiB resident RAM with 28
+  monitored applications, against ~120 MiB image and ~80 MiB RAM for Dashy.
+- **100 % local interface.** No call to the internet, no remote font, no
+  third party script. Works offline, on an old NAS, in an unprivileged LXC.
 
-## Installation
+## Requirements
 
-### Binaire
+You will need:
 
-~~~bash
-curl -L -o proxydash https://github.com/Je-Bin/proxydash/releases/latest/download/proxydash-x86_64-unknown-linux-musl
-chmod +x proxydash
-cp config.example.toml proxydash.toml
-$EDITOR proxydash.toml
-./proxydash --config proxydash.toml
-~~~
+- A machine to run the dashboard on:
+  - Linux x86_64 or ARM64 (static binaries, nothing to install),
+  - macOS Intel, or Docker.
+- A configuration file, `proxydash.toml`: one section per application. The
+  example file is in the repository (`config.example.toml`).
+- Optional, but it is the point: a Proxmox VE cluster, to supervise the
+  machines that host your applications.
 
-Sur Raspberry Pi ou sur une autre architecture arm64, prenez
-`proxydash-aarch64-unknown-linux-musl`. Les sommes de controle des binaires
-sont publiees dans `SHA256SUMS`, a cote des binaires.
+Nothing else. No Node.js, no database, no external service, no internet
+access at runtime.
 
-Le tableau de bord est disponible sur `http://localhost:8080`.
+## Quick Start
+
+1. Download the binary matching your machine:
+
+   ~~~bash
+   curl -L -o proxydash https://github.com/Je-Bin/proxydash/releases/latest/download/proxydash-x86_64-unknown-linux-musl
+   chmod +x proxydash
+   ~~~
+
+   On Raspberry Pi or another arm64 machine, take
+   `proxydash-aarch64-unknown-linux-musl`. The checksums of the binaries are
+   published in `SHA256SUMS`, next to the binaries.
+
+2. Copy the example configuration and edit it:
+
+   ~~~bash
+   cp config.example.toml proxydash.toml
+   $EDITOR proxydash.toml
+   ~~~
+
+3. Start the dashboard:
+
+   ~~~bash
+   ./proxydash --config proxydash.toml
+   ~~~
+
+4. Open **http://localhost:8080**.
 
 ### Docker
 
@@ -105,12 +142,13 @@ Le tableau de bord est disponible sur `http://localhost:8080`.
 docker compose up -d
 ~~~
 
-### LXC sur Proxmox (le cas d'usage de ce projet)
+### LXC on Proxmox (the use case of this project)
 
-1. Creez un conteneur LXC privilegie avec Nesting et le hook Docker si besoin.
-2. Montrez `proxydash.toml` dans `/etc/proxydash/proxydash.toml`.
-3. Lancez `/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml`.
-4. Ajoutez une ligne dans le systeme de fichiers de l'hote pour l'acces direct :
+1. Create a privileged LXC container with nesting and the Docker hook if you
+   need it.
+2. Mount `proxydash.toml` into `/etc/proxydash/proxydash.toml`.
+3. Start `/usr/local/bin/proxydash --config /etc/proxydash/proxydash.toml`.
+4. Add a line in the host filesystem for direct access:
    `/home/user/proxydash.toml:etc/proxydash/proxydash.toml`.
 
 ### systemd
@@ -122,94 +160,97 @@ sudo systemctl enable --now proxydash
 
 ## Configuration
 
-Un seul fichier TOML, `proxydash.toml`. Une section par service :
+A single TOML file, `proxydash.toml`. One section per service:
 
 ~~~toml
 [[services]]
 name = "Nextcloud"
 url = "https://nextcloud.lan"
 icon = "☁️"
-group = "Stockage"
-description = "Fichiers, agenda et contacts"
+group = "Storage"
+description = "Files, calendar and contacts"
 check = "http"
 target = "https://nextcloud.lan"
 interval_seconds = 60
 
   [[services.widgets]]
-  label = "Fichiers"
+  label = "Files"
   url = "https://nextcloud.lan/ocs/v2.php/apps/files_sharing/api/v1/shares"
   json_path = "ocs.data.total_count"
   header = "OCS-APIRequest: true"
   interval_seconds = 300
 ~~~
 
-- `check` : `http`, `tcp`, `dns`, `icmp` ou `none` pour ne pas sonder.
-  Une reponse `401` ou `403` compte comme **en ligne** (le service est vivant, il demande
-  simplement des identifiants) : c'est le cas de Plex, Transmission, Home Assistant ou
-  authentik dans la plupart des labs.
-- `target` : l'url complete en HTTP, `hote:port` en TCP, l'hote en DNS.
-- `json_path` : chemin dans la reponse JSON, par exemple `data.0.Count` ou
-  `ocs.data.total_count`. Le segment special `length` donne le nombre d'elements d'une
-  liste ou d'un objet : `length` ou `ocs.data.items.length`.
-- Les reponses qui ne sont pas du JSON sont acceptees telles quelles : un endpoint en texte
-  brut affiche son contenu sur la tuile.
-- `header` : entete HTTP additionnel, par exemple `X-Api-Key: ...`.
-- `auth` : identifiants en basic auth, `"utilisateur:motdepasse"`, pour les APIs
-  protegees (Transmission, authentik, un reverse proxy...). S'applique aussi au service
-  lui-meme : `auth` sur la tuile autorise la sonde a passer l'authentification.
-- `version_url` : URL qui expose la version de l'application, par exemple
-  `http://sonarr.lan/api/v3/system/status`. Le champ de version est detecte
-  automatiquement (`version`, `Version`, `versionstring`...). `version_path` force un
-  chemin precis, `version_header` ajoute une cle d'API (`"X-Api-Key: ..."`).
-- `update_path` : chemin du booleen de mise a jour, `updateAvailable` par defaut.
-- `ha_url` et `ha_token` : URL de base et jeton d'un Home Assistant ; la tuile affiche alors
-  le nombre d'objets en panne (`XX erreurs`), c'est-a-dire les entites `unavailable`,
-  `unknown` ou du domaine `problem`.
-- `proxmox_guest` : nom de la VM ou du conteneur qui heberge l'application ; la tuile
-  affiche alors un bouton pour le redemarrer via l'API Proxmox.
-- `notify` : `false` pour ne pas envoyer de webhook quand ce service change d'etat.
+- `check`: `http`, `tcp`, `dns`, `icmp` or `none` to not probe.
+  A `401` or `403` response counts as **online** (the service is alive, it
+  simply asks for credentials): that is the case of Plex, Transmission, Home
+  Assistant or authentik in most labs.
+- `target`: the full URL in HTTP, `host:port` in TCP, the host in DNS.
+- `json_path`: path in the JSON response, for example `data.0.Count` or
+  `ocs.data.total_count`. The special segment `length` gives the number of
+  items of a list or an object: `length` or `ocs.data.items.length`.
+- Responses that are not JSON are accepted as they are: a plain text endpoint
+  displays its content on the tile.
+- `header`: additional HTTP header, for example `X-Api-Key: ...`.
+- `auth`: credentials in basic auth, `"user:password"`, for protected APIs
+  (Transmission, authentik, a reverse proxy...). It also applies to the
+  service itself: `auth` on the tile lets the probe pass the authentication.
+- `version_url`: URL that exposes the version of the application, for
+  example `http://sonarr.lan/api/v3/system/status`. The version field is
+  detected automatically (`version`, `Version`, `versionstring`...).
+  `version_path` forces an exact path, `version_header` adds an API key
+  (`"X-Api-Key: ...`).
+- `update_path`: path of the update boolean, `updateAvailable` by default.
+- `ha_url` and `ha_token`: base URL and token of a Home Assistant; the tile
+  then shows the number of failed entities (`XX errors`), that is the
+  `unavailable`, `unknown` or `problem` domain entities.
+- `proxmox_guest`: name of the VM or container that hosts the application;
+  the tile then shows a button to restart it through the Proxmox API.
+- `notify`: `false` to not send a webhook when this service changes state.
 
-### Versions : ce qui s affiche, et ce qui manque
+### Versions: what is shown, and what is missing
 
-La version de chaque application est cherchee seule, sans configuration, quand
-l'application l'expose : Nextcloud, Plex, Gitea, authentik, Seerr, Tautulli,
-Headscale, Jellyfin, AdGuard Home. La pastille orange `↑ MAJ` signale une
-version plus recente publiee en amont, la pastille verte `a jour` que l'on est
-sur la derniere version. Survolez la version pour voir ce qui est installe et
-ce qui est publie.
+The version of each application is looked up on its own, without
+configuration, when the application exposes it: Nextcloud, Plex, Gitea,
+authentik, Seerr, Tautulli, Headscale, Jellyfin, AdGuard Home. The orange
+`↑ UPDATE` badge signals a more recent version published upstream, the green
+`Up to date` badge that you are on the latest version. Hover the version to
+see what is installed and what is published.
 
-Certaines applications ne livrent leur version que derriere leur secret. Il
-faut alors une ligne de plus dans le bloc du service :
+Some applications only release their version behind their secret. You then
+need one more line in the service block:
 
-| Application | Ce qu'il faut | A ajouter |
+| Application | What is needed | To add |
 |---|---|---|
-| Sonarr, Radarr, Lidarr, Prowlarr, Tautulli | la cle d'API de l'application | `version_header = "X-Api-Key: ..."` |
-| Home Assistant | un jeton d'acces long terme | `ha_url = "http://...:8123"` et `ha_token = "..."` |
+| Sonarr, Radarr, Lidarr, Prowlarr, Tautulli | the API key of the application | `version_header = "X-Api-Key: ..."` |
+| Home Assistant | a long-lived access token | `ha_url = "http://...:8123"` and `ha_token = "..."` |
 
-La sonde propre a la famille est alors envoyee avec cette cle : la version et
-la pastille de mise a jour apparaissent sans rien changer d'autre. Pour une
-application hors de ces familles, `version_url` et `version_path` permettent
-de designer la reponse a lire.
+The family-specific probe is then sent with that key: the version and the
+update badge appear without changing anything else. For an application outside
+those families, `version_url` and `version_path` designate the response to
+read.
 
-La version est alors lue dans la configuration de l'instance pour Home
-Assistant, et dans la page d'etat pour les autres. Une application hors ligne
-n'a evidemment pas de version : elle reapparait des que le service repond.
+The version is then read in the configuration of the instance for Home
+Assistant, and in the status page for the others. An offline application
+obviously has no version: it reappears as soon as the service answers.
 
-Les categories sont libres : ce qui apparait dans `group` apparait dans la barre laterale.
+Categories are free: what appears in `group` appears in the sidebar.
 
-### La section Proxmox est optionnelle
+### The Proxmox section is optional
 
-Sans section `[proxmox]`, Proxydash ne sert que vos applications : aucune API token, aucun acces au
-cluster, rien a configurer sur Proxmox. Renseignez-la si vous voulez en plus superviser le cluster
-qui heberge le dashboard et demarrer ou arreter vos VM depuis l'interface.
+Without a `[proxmox]` section, Proxydash only serves your applications: no
+API token, no access to the cluster, nothing to configure on Proxmox. Fill it
+in if you also want to supervise the cluster that hosts the dashboard and to
+start or stop your VMs from the interface.
 
-La connexion se fait depuis l'interface, dans **Parametres > Proxmox** : le bouton
-"Tester la connexion" verifie les identifiants, puis "Enregistrer" les ecrit dans le fichier
-TOML et s'applique immediatement, sans redemarrage. Deux modes sont acceptes :
+The connection is made from the interface, in **Settings > Proxmox**: the
+"Test connection" button checks the credentials, then "Save" writes them into
+the TOML file and applies them immediately, without a restart. Two modes are
+accepted:
 
-- le **jeton d'API**, cree sur le noeud avec les trois commandes ci-dessous ;
-- l'**identifiant et le mot de passe** d'un compte Proxmox, qui ouvre un ticket de
-  session a la place du jeton.
+- the **API token**, created on the node with the three commands below;
+- the **username and password** of a Proxmox account, which opens a session
+  ticket instead of a token.
 
 ~~~bash
 pveum user add proxydash@pve
@@ -217,34 +258,34 @@ pveum aclmod / -user proxydash@pve -role PVEAuditor,PVEVMAdmin
 pveum user token add proxydash@pve dashboard --privsep 0
 ~~~
 
-Le role `PVEAuditor` donne la lecture du cluster. Pour demarrer ou arreter une VM,
-il faut un role plus large, par exemple `PVEVMAdmin`. Les deux roles sont
-indispensables : avec `PVEVMAdmin` seul, `/cluster/status` repond 403.
+The `PVEAuditor` role gives the read access to the cluster. To start or stop
+a VM, a wider role is needed, for example `PVEVMAdmin`. Both roles are
+mandatory: with `PVEVMAdmin` alone, `/cluster/status` answers 403.
 
-Les scripts `ci/` font ce travail en une commande, sans que le mot de passe
-transite dans un historique :
-
-~~~bash
-ci/proxmox-setup.sh      # cree le compte, attribue les roles, cree le jeton, teste et enregistre
-ci/proxmox-connect.sh    # pour un jeton deja cree
-~~~
-
-`ci/proxmox-setup.sh` demande le mot de passe de facon invisible, puis teste la
-connexion avant de l'enregistrer dans `proxydash.toml`.
-
-### Migration depuis Dashy
-
-Si vous avez deja Dashy, convertissez sa configuration en une commande :
+The scripts in `ci/` do that work in one command, without the password
+going through a history:
 
 ~~~bash
-proxydash --import-dashy /chemin/vers/dashy/config.yaml -o proxydash.toml
+ci/proxmox-setup.sh      # creates the account, grants the roles, creates the token, tests and saves
+ci/proxmox-connect.sh    # for an already created token
 ~~~
 
-L'import reprend les noms, les liens, les emojis, les descriptions, les tags et les categories,
-et transforme les widgets `ping` en sondes HTTP. Les icones stockees comme des images URL deviennent
-un monogramme, les emojis sont conserves.
+`ci/proxmox-setup.sh` asks the password invisibly, then tests the
+connection before saving it in `proxydash.toml`.
 
-Exemple d'entree Dashy :
+### Migration from Dashy
+
+If you already run Dashy, convert its configuration with one command:
+
+~~~bash
+proxydash --import-dashy /path/to/dashy/config.yaml -o proxydash.toml
+~~~
+
+The import keeps the names, the links, the emojis, the descriptions, the tags
+and the categories, and turns the `ping` widgets into HTTP probes. The icons
+stored as image URLs become a monogram, the emojis are kept.
+
+Example Dashy entry:
 
 ~~~yaml
 apps:
@@ -255,7 +296,7 @@ apps:
     tags: media
 ~~~
 
-devient :
+becomes:
 
 ~~~toml
 [[services]]
@@ -269,7 +310,7 @@ target = "http://sonarr.lan:8989"
 interval_seconds = 60
 ~~~
 
-Dashy lit un YAML, Proxydash un TOML. L'entree Dashy :
+Dashy reads a YAML, Proxydash a TOML. Dashy entry:
 
 ~~~yaml
 - name: Nextcloud
@@ -279,7 +320,7 @@ Dashy lit un YAML, Proxydash un TOML. L'entree Dashy :
     type: ping
 ~~~
 
-devient :
+becomes:
 
 ~~~toml
 [[services]]
@@ -290,80 +331,79 @@ check = "http"
 target = "https://nextcloud.lan"
 ~~~
 
-### Authentification
+### Authentication
 
 ~~~toml
 [server.basic_auth]
 username = "admin"
-password = "un-mot-de-passe-solide"
+password = "a-strong-password"
 ~~~
 
-Ou via un reverse proxy (nginx, Caddy, Traefik) si vous preferez gerer l'authentification
-ailleurs.
+Or through a reverse proxy (nginx, Caddy, Traefik) if you prefer to handle
+the authentication elsewhere.
 
-## Notifications webhook
+## Webhook notifications
 
-Une seule URL suffit pour etre prevenu sur ntfy, Slack, Discord ou Gotify :
+A single URL is enough to be told on ntfy, Slack, Discord or Gotify:
 
 ~~~toml
 [notify]
 enabled = true
 url = "http://ntfy.lan/proxydash"
 template = "ntfy"      # ntfy | slack | discord | gotify | default
-header = "Authorization: Bearer xxx"   # optionnel
-quiet_hours = "22:00-07:00"           # optionnel, les pannes restent notifiees
-summary_hour = 8                       # heure du resume matinal
+header = "Authorization: Bearer xxx"   # optional
+quiet_hours = "22:00-07:00"           # optional, outages are still notified
+summary_hour = 8                       # hour of the morning summary
 ~~~
 
-Le corps de la requete est construit selon le format choisi, et l'envoi part a chaque
-bascule d'etat d'un service (hors ligne / de retour en ligne). Chaque application peut
-ete exemptee individuellement (`notify = false` dans sa section, ou l'option dans le
-formulaire de gestion).
+The body of the request is built according to the chosen format, and the
+send happens on every state change of a service (offline / back online). Each
+application can be exempted individually (`notify = false` in its section, or
+the option in the management form).
 
-## Gérer les applications
+## Managing applications
 
-Le menu **Gerer les applications** permet d'ajouter, modifier et supprimer une tuile
-sans ouvrir le fichier. Chaque ecriture reecrit uniquement le bloc concerne du TOML :
-les commentaires, les autres sections et la mise en forme restent intacts. La
-configuration est rechargee immediatement, sans redemarrage.
+The **Manage applications** menu lets you add, edit and delete a tile
+without opening the file. Every write rewrites only the concerned block of
+the TOML: the comments, the other sections and the formatting stay intact.
+The configuration is reloaded immediately, without a restart.
 
-## Incidents et disponibilité
+## Incidents and availability
 
-Chaque service passe de l'etat *en ligne* a *hors ligne* ouvre un incident, horodate et
-dure. La vue **Incidents** les liste, du plus recent au plus ancien, avec la duree de
-chaque panne. Le heatmap de chaque service (7 jours et 24 heures) montre en un coup
-d'oeil les periodes instables.
+Each service going from *online* to *offline* opens an incident, timestamped
+and timed. The **Incidents** view lists them, most recent first, with the
+duration of each outage. The heatmap of each service (7 days and 24 hours)
+shows the unstable periods at a glance.
 
-## Mode TV (kiosque)
+## TV mode (kiosk)
 
 ~~~text
 http://<dashboard>:8080/kiosk
 ~~~
 
-La page se dispense de la barre superieure et de la barre laterale, les tuiles
-grandissent et se rafraichissent seules : une vue pensee pour un television ou un
-ecran de salon.
+The page does without the top bar and the sidebar, the tiles grow and refresh
+on their own: a view designed for a television or a living room screen.
 
-## Raccourcis clavier
+## Keyboard shortcuts
 
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| `g` puis `a` | Applications |
-| `g` puis `p` | Proxmox |
-| `g` puis `i` | Incidents |
-| `g` puis `m` | Gestion |
-| `/` | Rechercher |
-| `Cmd/Ctrl + K` | Palette de commandes |
-| `t` | Basculer le theme |
-| `r` | Rafraichir |
+| `g` then `a` | Applications |
+| `g` then `p` | Proxmox |
+| `g` then `i` | Incidents |
+| `g` then `m` | Management |
+| `/` | Search |
+| `Cmd/Ctrl + K` | Command palette |
+| `t` | Toggle the theme |
+| `r` | Refresh |
 
-## Page de statut et mode TV
+## Status page and TV mode
 
-Deux vues lighten pour un ecran de salon ou pour partager un etat :
+Two light views for a living room screen or to share a state:
 
 ~~~text
-http://<dashboard>:8080/status   # sante de tous les services, privee
-http://<dashboard>:8080/kiosk   # grande grille plein ecran
+http://<dashboard>:8080/status   # health of every service, private
+http://<dashboard>:8080/kiosk    # large full screen grid
 ~~~
 
 ## Categories
@@ -375,84 +415,83 @@ icon = "🎬"
 color = "#f59e0b"
 ~~~
 
-## Rechargement a chaud
+## Hot reload
 
-Le fichier de configuration est relu en continu : modifiez `proxydash.toml`, gardez le
-dashboard ouvert, et les nouvelles tuiles apparaissent en quelques secondes, sans
-redemarrer le service. L'historique de disponibilite est conserve pour les services qui
-restent dans la configuration.
+The configuration file is read continuously: edit `proxydash.toml`, keep the
+dashboard open, and the new tiles appear within seconds, without restarting
+the service. The availability history is kept for the services that stay in
+the configuration.
 
-## Ligne de commande
+## Command line
 
 ~~~text
 proxydash [options] [config.toml]
 
-  -c, --config <path>   Fichier de configuration TOML
-      --host <addr>     Interface d'ecoute (defaut 0.0.0.0)
-      --port <port>     Port d'ecoute (defaut 8080)
-      --demo            Force le mode demonstration
-      --no-demo         Force la connexion a un cluster reel
-  -h, --help            Affiche l'aide
+  -c, --config <path>   TOML configuration file
+      --host <addr>     Listening interface (default 0.0.0.0)
+      --port <port>     Listening port (default 8080)
+      --demo            Force demo mode
+      --no-demo         Force the connection to a real cluster
+  -h, --help            Show the help
 ~~~
 
-Variables d'environnement : `PROXYDASH_CONFIG`, `PROXYDASH_HOST`, `PROXYDASH_PORT`,
-`PROXYDASH_API_TOKEN`, `PROXYDASH_ENDPOINT`, `PROXYDASH_TOKEN_ID`, `PROXYDASH_SECRET`,
-`PROXYDASH_DEMO`, `PROXYDASH_VERIFY_TLS`.
+Environment variables: `PROXYDASH_CONFIG`, `PROXYDASH_HOST`,
+`PROXYDASH_PORT`, `PROXYDASH_API_TOKEN`, `PROXYDASH_ENDPOINT`,
+`PROXYDASH_TOKEN_ID`, `PROXYDASH_SECRET`, `PROXYDASH_DEMO`,
+`PROXYDASH_VERIFY_TLS`.
 
-### Mode demonstration
+### Demo mode
 
-Sans fichier de configuration, Proxydash demarre en mode demo avec une pile de services
-simulee : utile pour voir l'interface avant de Brancher votre labo.
+Without a configuration file, Proxydash starts in demo mode with a stack of
+simulated services: useful to see the interface before connecting your lab.
 
 ~~~bash
 ./proxydash --demo
 ~~~
 
-## Securite
+## Security
 
-Proxydash tourne sur votre reseau local et peut porter des secrets : mots de
-passe d'application, cles d'API, jetons Home Assistant.
+Proxydash runs on your local network and can hold secrets: application
+passwords, API keys, Home Assistant tokens.
 
-- `server.api_token` : un jeton protege **toutes les ecritures** (ajout,
-  modification et suppression d'applications, actions sur les machines,
-  serveur MCP, connexion au cluster). Envoyez-le dans l'en-tete
-  `X-Api-Token`. Le jeton peut venir d'une variable d'environnement
-  `PROXYDASH_API_TOKEN`, qui survit aux rechargements de la configuration.
-- `server.api_tokens` : une **liste** de jetons acceptes pour les memes
-  ecritures, en plus du jeton historique. Chaque utilisateur a ainsi sa
-  propre cle, a garder dans son coffre-fort et a revoquer sans toucher aux
-  autres : `api_token = "cle-de-l-agent"` et
-  `api_tokens = ["cle-de-ben"]`. Les lectures restent libres.
-- `server.basic_auth` : une authentification HTTP basic pour toute
-  l'interface. C'est la protection recommandee sur un reseau partage.
-- La liste des applications renvoyee par l'API **expurge** les secrets : le
-  mot de passe d'authentification, le jeton Home Assistant, la cle d'API
-  de version et les secrets des widgets (en-tete et authentification) ne
-  quittent jamais le serveur.
-- La route `/api/icon` n'interroge que les applications declarees dans la
-  configuration : elle ne peut pas servir de relais vers une autre adresse
-  du reseau interne.
-- Les certificats TLS sont **verifies** par defaut. Une application servie
-  avec un certificat auto-signe se declare explicitement :
-  `verify_tls = false` dans son bloc.
-- Le tableau de bord n'ecrit jamais dans le fichier de configuration sans
-  le verrou : deux modifications simultanees ne s'ecrasent pas.
-- L'arret du service est propre et borne : une connexion de flux SSE ouverte
-  ne peut pas empecher le processus de s'arreter, et la fermeture ne depasse
-  jamais huit secondes.
+- `server.api_token`: a token protects **every write** (add, edit and delete
+  of applications, actions on the machines, MCP server, connection to the
+  cluster). Send it in the `X-Api-Token` header. The token can come from
+  the `PROXYDASH_API_TOKEN` environment variable, which survives the
+  configuration reloads.
+- `server.api_tokens`: a **list** of tokens accepted for the same writes, in
+  addition to the historical token. Every user then has their own key, to
+  keep in a password manager and to revoke without touching the others:
+  `api_token = "agent-key"` and `api_tokens = ["ben-key"]`. Reads stay
+  free.
+- `server.basic_auth`: an HTTP basic authentication for the whole
+  interface. This is the recommended protection on a shared network.
+- The application list returned by the API **strips the secrets**: the
+  authentication password, the Home Assistant token, the version API key and
+  the widget secrets (header and authentication) never leave the server.
+- The `/api/icon` route only queries the applications declared in the
+  configuration: it cannot act as a relay to another address of the local
+  network.
+- TLS certificates are **verified by default**. An application served with a
+  self-signed certificate declares it explicitly: `verify_tls = false` in its
+  block.
+- The dashboard never writes to the configuration file without the lock: two
+  simultaneous edits do not overwrite each other.
+- The stop of the service is clean and bounded: an open SSE connection cannot
+  prevent the process from stopping, and the shutdown never exceeds eight
+  seconds.
 
-Sans `api_token` ni `basic_auth`, toute personne du reseau local peut
-lire le tableau de bord et modifier la configuration. Activez au moins
-l'un des deux.
+Without `api_token` nor `basic_auth`, anyone on the local network can read
+the dashboard and modify the configuration. Enable at least one of the two.
 
-## Serveur MCP : piloter le tableau de bord avec une IA
+## MCP server: steering the dashboard with an AI
 
-Proxydash expose un **serveur MCP** integre. Une IA (Claude, Codex, un agent
-qui vous ressemble) peut se connecter et administrer le tableau de bord :
-inventaire des applications, ajout ou modification d'une tuile, incidents,
-disponibilite, et meme les machines du cluster Proxmox.
+Proxydash exposes a **built-in MCP server**. An AI (Claude, Codex, an agent
+like you) can connect and administer the dashboard: inventory of the
+applications, adding or editing a tile, incidents, availability, and even
+the machines of the Proxmox cluster.
 
-Le serveur parle JSON-RPC 2.0 sur une seule route, `POST /mcp`.
+The server speaks JSON-RPC 2.0 on a single route, `POST /mcp`.
 
 ~~~json
 {
@@ -460,120 +499,119 @@ Le serveur parle JSON-RPC 2.0 sur une seule route, `POST /mcp`.
     "proxydash": {
       "type": "http",
       "url": "http://dashboard.lan:8080/mcp",
-      "headers": { "X-Api-Token": "votre-jeton" }
+      "headers": { "X-Api-Token": "your-token" }
     }
   }
 }
 ~~~
 
-### Les outils disponibles
+### The available tools
 
-| Outil | Effet |
+| Tool | Effect |
 |---|---|
-| `list_services` | inventaire des applications, avec etat, version et disponibilite |
-| `get_service` | detail d'une application : panne, latence, widgets, incidents |
-| `add_service` | ajoute une application (ecrit dans le fichier de configuration) |
-| `update_service` | modifie une application, champ par champ |
-| `remove_service` | supprime une application |
-| `reorder_services` | fixe l'ordre d'affichage |
-| `list_incidents` | incidents de disponibilite, du plus recent au plus ancien |
-| `availability_report` | rapport de disponibilite d'un mois |
-| `dashboard_summary` | resume global : nombre d'applications, pannes, RAM, Proxmox |
-| `list_categories` | categories, icones et couleurs |
-| `proxmox_status` | etat de la connexion au cluster |
-| `proxmox_guests` | machines virtuelles et conteneurs |
-| `proxmox_action` | demarre, arrete ou redemarre une machine |
+| `list_services` | inventory of the applications, with state, version and availability |
+| `get_service` | details of an application: outage, latency, widgets, incidents |
+| `add_service` | adds an application (written to the configuration file) |
+| `update_service` | edits an application, field by field |
+| `remove_service` | deletes an application |
+| `reorder_services` | sets the display order |
+| `list_incidents` | availability incidents, most recent first |
+| `availability_report` | availability report of one month |
+| `dashboard_summary` | global summary: number of applications, outages, RAM, Proxmox |
+| `list_categories` | categories, icons and colours |
+| `proxmox_status` | state of the cluster connection |
+| `proxmox_guests` | virtual machines and containers |
+| `proxmox_action` | starts, stops or restarts a machine |
 
-Les applications sont aussi exposees comme ressources MCP, une par
-application, d'URI `proxydash://service/Nom`.
+The applications are also exposed as MCP resources, one per application, with
+the URI `proxydash://service/Name`.
 
-### Securite
+### Security
 
-Si un jeton est configure (`server.api_token` ou `server.api_tokens`), le
-serveur MCP exige une cle dans l'en-tete `X-Api-Token`, comme les autres
-ecritures de l'API. Plusieurs cles peuvent etre acceptees : chacune donne a
-son porteur un acces propre aux actions, revocable independamment. Sans
-aucune cle, le tableau de bord est ouvert a tout le reseau local : a
-n'utiliser que sur un reseau de confiance.
+If a token is configured (`server.api_token` or `server.api_tokens`), the
+MCP server requires a key in the `X-Api-Token` header, like the other writes
+of the API. Several keys can be accepted: each one gives its bearer an own
+access, revocable independently. Without any key, the dashboard is open to
+the whole local network: use it only on a trusted network.
 
-`proxmox_action` est une action destructive : elle arrete ou redemarre une
-machine. Ne l'utilisez que sur demande explicite.
+`proxmox_action` is a destructive action: it stops or restarts a machine.
+Use it only on explicit request.
 
-## API HTTP
+## HTTP API
 
 | Route | Description |
 |---|---|
-| `GET /api/overview` | tout le tableau de bord en une requete |
-| `GET /api/services` | services, etat, latence et widgets |
-| `GET /api/incidents` | incidents de disponibilite, du plus recent au plus ancien |
-| `GET /api/report` | rapport de disponibilite du mois |
-| `GET /api/report.csv` | le meme rapport, en CSV |
-| `GET /api/services/{nom}/heatmap` | grille de disponibilite, en heures |
-| `GET /api/config` | chemin du fichier de configuration et droit d'ecriture |
-| `GET /api/config/services` | applications declarees, sans leurs secrets |
-| `POST /api/config/services` | ajoute une application |
-| `PUT /api/config/services/{nom}` | modifie une application, champ par champ : un champ absent est conserve, un champ a `null` est efface |
-| `DELETE /api/config/services/{nom}` | supprime une application |
-| `POST /api/config/services/order` | fixe l'ordre d'affichage |
-| `GET /api/icon?url=...` | favicon d'une application declaree, recupere et mis en cache |
-| `GET /api/nodes` | noeuds Proxmox |
-| `GET /api/nodes/{node}/journal` | journal systeme d'un noeud |
-| `GET /api/guests` | VM et conteneurs |
-| `GET /api/guests/{kind}/{vmid}/config` | configuration d'une machine (jeton requis) |
-| `GET /api/proxmox/status` | etat de la connexion au cluster |
-| `GET /api/health` | sonde de vie du serveur |
-| `GET /api/events` | flux SSE (services, taches, etats) |
-| `POST /api/guests/{kind}/{vmid}/{action}` | demarrer / stopper / redemarrer |
-| `POST /api/proxmox/test` | verifie des identifiants sans rien enregistrer |
-| `POST /api/proxmox/connect` | enregistre la connexion au cluster |
-| `POST /mcp` | serveur MCP : pilotage par une IA |
+| `GET /api/overview` | the whole dashboard in one request |
+| `GET /api/services` | services, state, latency and widgets |
+| `GET /api/incidents` | availability incidents, most recent first |
+| `GET /api/report` | monthly availability report |
+| `GET /api/report.csv` | the same report, in CSV |
+| `GET /api/services/{name}/heatmap` | availability grid, in hours |
+| `GET /api/config` | path of the configuration file and write permission |
+| `GET /api/config/services` | declared applications, without their secrets |
+| `POST /api/config/services` | adds an application |
+| `PUT /api/config/services/{name}` | edits an application, field by field: an absent field is kept, a field set to `null` is cleared |
+| `DELETE /api/config/services/{name}` | deletes an application |
+| `POST /api/config/services/order` | sets the display order |
+| `GET /api/icon?url=...` | favicon of a declared application, fetched and cached |
+| `GET /api/nodes` | Proxmox nodes |
+| `GET /api/nodes/{node}/journal` | system journal of a node |
+| `GET /api/guests` | VMs and containers |
+| `GET /api/guests/{kind}/{vmid}/config` | configuration of a machine (token required) |
+| `GET /api/proxmox/status` | state of the cluster connection |
+| `GET /api/health` | server liveness probe |
+| `GET /api/events` | SSE stream (services, tasks, states) |
+| `POST /api/guests/{kind}/{vmid}/{action}` | start / stop / restart |
+| `POST /api/proxmox/test` | checks credentials without saving anything |
+| `POST /api/proxmox/connect` | saves the cluster connection |
+| `POST /mcp` | MCP server: steering by an AI |
 
-Les lectures sont libres, a une exception pres : la configuration d'une
-machine peut contenir des secrets (mot de passe cloud-init, cles SSH), elle
-exige donc le jeton. Toute requete qui modifie l'etat passe par un point
-de controle unique : elle est refusee avec un code **401** et le corps
-`{"error": "unauthorized"}` quand le jeton est absent ou faux. Le jeton
-attendu se place dans l'en-tete `X-Api-Token` (un `Authorization: Bearer ...`
-fonctionne aussi).
+Reads are free, with one exception: the configuration of a machine can hold
+secrets (cloud-init password, SSH keys), so it requires the token. Every
+request that modifies the state goes through a single checkpoint: it is
+refused with a **401** status code and the body
+`{"error": "unauthorized"}` when the token is missing or wrong. The
+expected token goes in the `X-Api-Token` header (an `Authorization: Bearer
+...` works too).
 
-## Publication automatique des binaires
+## Automatic release publishing
 
-Le fichier `ci/release.yml` contient un workflow GitHub Actions qui compile les
-binaires Linux (`aarch64`, `x86_64`, musl et gnu), calcule leurs sommes de
-controle, et publie une release a chaque tag `v*` ou branche `v*`. Les notes de
-version sont pretes dans `ci/notes/<version>.md`.
+The file `ci/release.yml` holds a GitHub Actions workflow that compiles the
+Linux binaries (`aarch64`, `x86_64`, musl and gnu), computes their
+checksums, and publishes a release on every `v*` tag or `v*` branch. The
+release notes are ready in `ci/notes/<version>.md`.
 
-Le workflow doit se trouver dans `.github/workflows/` pour que GitHub l'execute. Si votre
-compte ou votre application GitHub ne dispose pas de la permission d'ecrire dans ce
-dossier, le script `ci/publier.sh` fait tout a la place : il installe le workflow,
-pousse le code, declenche la construction des binaires, et met a jour la fiche du
-depot (description, topics, page d'accueil).
+The workflow must be in `.github/workflows/` for GitHub to run it. If your
+account or your GitHub app has no write permission on that folder, the
+script `ci/publier.sh` does everything instead: it installs the workflow,
+pushes the code, triggers the binary build, and updates the repository page
+(description, topics, homepage).
 
 ~~~bash
 ci/publier.sh v1.0.0
 ~~~
 
-Sans jeton ni clone, le script prepare tout ce qu'il faut pour publier depuis
-l'interface web de GitHub : il compile les binaires, cree l'archive des sources
-et les sommes de controle.
+Without a token nor a clone, the script prepares everything needed to publish
+from the GitHub web interface: it compiles the binaries, creates the source
+archive and the checksums.
 
 ~~~bash
-ci/publier.sh --preparer v1.0.1
+ci/publier.sh --prepare v1.0.1
 ~~~
 
-La release se cree alors a cette adresse, avec le tag `v1.0.1` sur la branche
-`main`, le titre `Proxydash 1.0.1`, les notes de `ci/notes/v1.0.1.md` et les
-fichiers produits par le script :
+The release is then created at this address, with the tag `v1.0.1` on the
+`main` branch, the title `Proxydash 1.0.1`, the notes of
+`ci/notes/v1.0.1.md` and the files produced by the script:
 
 https://github.com/Je-Bin/proxydash/releases/new?tag=v1.0.1
 
-Avec un jeton GitHub personnel, aucune clone n'est necessaire :
+With a personal GitHub token, no clone is needed:
 
 ~~~bash
 GITHUB_TOKEN=ghp_xxx ci/publier.sh v1.0.1
 ~~~
 
-Il equivaut a :
+It is equivalent to:
 
 ~~~bash
 mkdir -p .github/workflows && cp ci/release.yml .github/workflows/release.yml
@@ -582,22 +620,22 @@ git push origin main
 git push origin HEAD:v1.0.1
 ~~~
 
-Le workflow se declenche sur un tag `v*` comme sur une branche `v*` : dans le second
-cas, c'est lui qui cree le tag et la release. Le journal des versions est dans
-`CHANGELOG.md`.
+The workflow triggers on a `v*` tag as well as on a `v*` branch: in the
+second case, it is the one that creates the tag and the release. The changelog
+is in `CHANGELOG.md`.
 
-## Developpement
+## Development
 
 ~~~bash
 cargo run -- --demo
 cargo run -- --config config.example.toml
 ~~~
 
-- `src/proxmox/` : client API Proxmox et backend de demonstration
-- `src/services.rs` : sondes HTTP / TCP / DNS et lecture des widgets
-- `src/api.rs` : routes REST, authentification et flux SSE
-- `static/` : interface integree au binaire, sans build step
+- `src/proxmox/`: Proxmox API client and demo backend
+- `src/services.rs`: HTTP / TCP / DNS probes and widget reading
+- `src/api.rs`: REST routes, authentication and SSE stream
+- `static/`: interface embedded in the binary, without a build step
 
-## Licence
+## License
 
 MIT.
