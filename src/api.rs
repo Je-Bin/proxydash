@@ -362,7 +362,7 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
         }
     }
     for entry in &storage {
-        let fraction = entry.used_fraction.unwrap_or_else(|| {
+        let fraction = entry.used_fraction.unwrap_or({
             if entry.total > 0 {
                 entry.used as f64 / entry.total as f64
             } else {
