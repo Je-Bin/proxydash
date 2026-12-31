@@ -653,22 +653,33 @@ expected token goes in the `X-Api-Token` header (an `Authorization: Bearer
 
 ## Tests of the interface
 
-The pure functions of the interface live in `static/lib.js`: they are read by
-the browser and by the tests, without any dependency to install. The runner is
-the one of node.
+Two suites run the interface.
 
-~~~bash
-node --test tests/*.test.js
-~~~
-
-The tests cover the escaping of the values injected in the page, the addresses
-and the colours that are refused, the formats, the availability grid, the
-effective theme, and the payload of the application form -- it must carry the
-fields the form displays and nothing else, or the server would erase the
-widgets, the tags and the authentication of the application being edited.
+The **pure functions** live in `static/lib.js`: they are read by the browser
+and by `tests/ui.test.js`, without any dependency to install. They cover the
+escaping of the values injected in the page, the addresses and the colours
+that are refused, the formats, the availability grid, the effective theme,
+and the payload of the application form -- it must carry the fields the form
+displays and nothing else, or the server would erase the widgets, the tags
+and the authentication of the application being edited.
 
 Two tests watch the structure itself: the pure functions must not be defined
 twice, and the library must be loaded before the main script.
+
+The **behaviours** live in `tests/dom.test.js`: the page of
+`static/index.html` is built by [jsdom](https://github.com/jsdom/jsdom),
+`lib.js` and `app.js` run in it as they do in the browser, the server is
+replaced by prepared answers and the timers are recorded -- a test triggers
+the polling when it wants to, without waiting. They cover the drawer, the
+palette, the polling and the management of the applications.
+
+jsdom is a **development dependency**, pinned and installed by `npm ci`: it
+never enters the Rust binary, nor the files served to the browser.
+
+~~~bash
+npm ci
+node --test tests/*.test.js
+~~~
 
 ## Verification of the code
 
