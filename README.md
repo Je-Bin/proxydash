@@ -658,7 +658,7 @@ the browser and by the tests, without any dependency to install. The runner is
 the one of node.
 
 ~~~bash
-node --test tests/
+node --test tests/*.test.js
 ~~~
 
 The tests cover the escaping of the values injected in the page, the addresses

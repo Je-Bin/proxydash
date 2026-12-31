@@ -23,4 +23,4 @@ jobs:
       - name: Tests
         run: cargo test --locked
       - name: Tests de l'interface
-        run: node --test tests/
+        run: node --test tests/*.test.js
