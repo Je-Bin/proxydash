@@ -45,6 +45,10 @@ Proxydash is a collector's dashboard like Dashy: one tile per application, categ
 - **Widgets that work.** Dashy stops on CORS when an application exposes an
   API. Proxydash calls the APIs from the server: Nextcloud, Sonarr, Pi-hole,
   Uptime Kuma, Home Assistant... show their numbers without any CORS setup.
+- **A curve per widget.** Every widget keeps its last 60 values and draws them
+  as a sparkline, on the tile and in the details panel. A value that climbs --
+  a disk filling up -- is visible at a glance. The series is written to the
+  history file and survives a restart.
 - **Built-in probes.** HTTP, TCP and DNS per service, with latency, uptime
   ratio and history. No plugin to install.
 - **Alerts.** Service down, node offline, storage full: the list is computed
@@ -63,8 +67,8 @@ Proxydash is a collector's dashboard like Dashy: one tile per application, categ
   comments are kept**.
 - **Incident history.** Every outage is timestamped and timed, with a view per
   service and a global view.
-- **Availability heatmap.** 7 days in 7 rows of 24 hours, plus a 24 h view,
-  per service.
+- **Availability heatmap.** 7 days in 7 rows of 24 hours, plus a 24 h view and
+  a 30 day view, per service.
 - **Webhook notifications.** A single URL for ntfy, Slack, Discord or Gotify,
   sent on every state change.
 - **TV mode (kiosk).** `/kiosk` shows a large full screen grid, ideal for a
@@ -214,6 +218,14 @@ interval_seconds = 60
 - `proxmox_guest`: name of the VM or container that hosts the application;
   the tile then shows a button to restart it through the Proxmox API.
 - `notify`: `false` to not send a webhook when this service changes state.
+- `failure_threshold`: number of consecutive failures before the service is
+  declared down. `3` means a single failed probe opens no incident and does
+  not change the availability. One by default, the previous behaviour. A
+  single success brings the service back at once: the threshold is not waited
+  for on the way back.
+- `mute_until`: moment until which the alerts of this service are muted, for
+  example `"2026-12-31T18:00:00"`. The state still changes, the incidents are
+  still recorded, the webhook stays quiet. Useful during a maintenance.
 
 ### Versions: what is shown, and what is missing
 
@@ -368,6 +380,17 @@ The body of the request is built according to the chosen format, and the
 send happens on every state change of a service (offline / back online). Each
 application can be exempted individually (`notify = false` in its section, or
 the option in the management form).
+
+## Exporting and importing the configuration
+
+The management panel carries two buttons: **Exporter** downloads the
+configuration file, **Importer** replaces it with a file of your choice. The
+content is validated before being written, the previous version is kept as
+`proxydash.toml.bak`, and the configuration is reloaded immediately.
+
+The API token is required, like for every other write: the file holds
+passwords, API keys and tokens. An imported file that changes the token locks
+the interface out until the new token is entered.
 
 ## Managing applications
 
@@ -577,6 +600,8 @@ Use it only on explicit request.
 | `GET /api/services/{name}/heatmap` | availability grid, in hours |
 | `GET /api/config` | path of the configuration file and write permission |
 | `GET /api/config/services` | declared applications, without their secrets |
+| `GET /api/config/export` | the configuration file (token required) |
+| `POST /api/config/import` | replaces the configuration file (token required) |
 | `POST /api/config/services` | adds an application |
 | `PUT /api/config/services/{name}` | edits an application, field by field: an absent field is kept, a field set to `null` is cleared |
 | `DELETE /api/config/services/{name}` | deletes an application |
@@ -601,6 +626,12 @@ refused with a **401** status code and the body
 `{"error": "unauthorized"}` when the token is missing or wrong. The
 expected token goes in the `X-Api-Token` header (an `Authorization: Bearer
 ...` works too).
+
+## Verification of the code
+
+The GitHub workflow `.github/workflows/ci.yml` runs on every push to
+`main`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test`. A regression cannot land unnoticed anymore.
 
 ## Automatic release publishing
 
@@ -651,6 +682,20 @@ git push origin HEAD:v1.0.1
 The workflow triggers on a `v*` tag as well as on a `v*` branch: in the
 second case, it is the one that creates the tag and the release. The changelog
 is in `CHANGELOG.md`.
+
+## Watching the dashboard
+
+The dashboard watches itself through `ci/surveillance.sh` and two systemd
+units. The script asks `/api/health` and checks that the history file is
+still being written -- a file that is not rewritten means the supervision
+has stopped -- then posts to ntfy. The timer runs it every five minutes.
+
+~~~bash
+sudo install -m 0755 ci/surveillance.sh /usr/local/bin/proxydash-surveillance
+sudo cp systemd/proxydash-surveillance.service systemd/proxydash-surveillance.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now proxydash-surveillance.timer
+~~~
 
 ## Development
 

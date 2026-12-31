@@ -1,0 +1,8 @@
+[Unit]
+Description=Surveillance du tableau de bord Proxydash
+After=network-online.target proxydash.service
+Wants=proxydash.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/proxydash-surveillance

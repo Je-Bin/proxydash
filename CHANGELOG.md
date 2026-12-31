@@ -2,6 +2,52 @@
 
 All notable changes to Proxydash are documented in this file.
 
+## 1.3.0 - 31 December 2026
+
+Seven improvements in one release: no more false outages, alerts that can be
+silenced and grouped, a configuration that can be exported and imported from
+the interface, 30 days of availability, a curve per widget, a CI, and
+something that watches the dashboard itself.
+
+### Fixes
+
+- **One more attempt when a probe times out.** A service that was asleep
+  sometimes needs more than the probe timeout to answer: the probe gave up and
+  opened an incident for a service that was alive. The HTTP probe now tries
+  once more, and the second attempt lands on a server that has woken up.
+  Only a timeout is retried.
+- **A failure threshold per application.** `failure_threshold = 3` means
+  three consecutive failures before the application is declared down: a single
+  failed probe opens no incident and does not change the availability. One
+  success brings the application back at once.
+- **A temporary mute.** `mute_until = "2026-12-31T18:00:00"` silences the
+  alerts of an application until that moment: the state still changes, the
+  incidents are still recorded.
+- **A flapping service is reported once.** Three state changes in a quarter
+  of an hour mean one "unstable" alert instead of one alert per change.
+- **A copy of the configuration before every write.**
+  `proxydash.toml.bak` holds the previous version: an edit from the
+  interface can always be undone.
+- The export and import of the configuration are available from the
+  management panel; the token is required, like for every other write.
+- The drawer shows the availability over 30 days, and every widget keeps its
+  last 60 values as a sparkline, on the tile and in the details panel. The
+  series is written to the history file and survives a restart.
+
+### Tools
+
+- `ci/surveillance.sh` and two systemd units: the script asks
+  `/api/health` and checks that the history file is still being written,
+  then posts to ntfy. Without it, a failure of the dashboard is silent.
+- `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy
+  --all-targets -- -D warnings` and `cargo test` on every push.
+- The code was reformatted by rustfmt, which was not installed before; the
+  nineteen clippy warnings it carried are gone.
+
+### Tests
+
+118 tests, 113 in 1.2.0.
+
 ## 1.2.0 - 31 December 2026
 
 The availability history survives a restart: the incidents, the availability

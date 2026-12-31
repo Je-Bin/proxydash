@@ -8,6 +8,16 @@ use serde::{Deserialize, Serialize};
 use crate::config::{ServiceConfig, WidgetConfig};
 use crate::state::{AppState, ServerEvent};
 
+/// Nombre de releves conserves par widget.
+const WIDGET_SERIES_MAX: usize = 60;
+
+/// Nombre d'essais supplementaires quand la sonde expire.
+///
+/// Une application qui dort peut mettre plus de temps a repondre que le
+/// delai de la sonde : le second essai tombe sur un serveur rechauffe et
+/// evite la panne fantome.
+const PROBE_RETRIES: u8 = 1;
+
 /// Trente-deux jours de seaux de cinq minutes.
 ///
 /// La retention couvre un mois entier : le rapport mensuel mesure un mois,
@@ -202,6 +212,11 @@ pub struct WidgetState {
     pub value: Option<String>,
     pub unit: Option<String>,
     pub error: Option<String>,
+    /// Last values of the widget, oldest first.
+    ///
+    /// The series is what the tile draws as a sparkline, and what tells
+    /// that a value is climbing.
+    pub series: VecDeque<f64>,
     #[serde(skip)]
     pub next_due: Instant,
 }
@@ -230,6 +245,11 @@ pub struct ServiceState {
     pub buckets: VecDeque<CheckBucket>,
     pub ok_count: u64,
     pub total_count: u64,
+    /// Consecutive failures, used by the failure threshold.
+    ///
+    /// A service that fails once is not necessarily down: the threshold
+    /// decides how many failures in a row confirm the outage.
+    pub consecutive_failures: u32,
     pub widgets: Vec<WidgetState>,
     /// Version of the application, read from its API when configured.
     pub version: Option<String>,
@@ -261,6 +281,7 @@ impl ServiceState {
                 value: None,
                 unit: widget.unit.clone(),
                 error: None,
+                series: VecDeque::new(),
                 next_due: Instant::now(),
             })
             .collect();
@@ -281,6 +302,7 @@ impl ServiceState {
             buckets: VecDeque::new(),
             ok_count: 0,
             total_count: 0,
+            consecutive_failures: 0,
             widgets,
             version: None,
             version_latest: None,
@@ -294,7 +316,7 @@ impl ServiceState {
         }
     }
 
-    fn apply_probe(&mut self, outcome: Probe, limit: usize) -> bool {
+    fn apply_probe(&mut self, outcome: Probe, limit: usize, threshold: u32) -> bool {
         // Une sonde ignoree ne dit rien de l'etat du service : elle ne
         // doit pas compter comme un echec dans la disponibilite, et elle ne
         // doit pas non plus effacer un etat deja mesure. Sinon une
@@ -307,6 +329,23 @@ impl ServiceState {
                 self.status = "none".to_string();
             }
             return false;
+        }
+        // Un echec isole ne prouve rien : il faut plusieurs echecs
+        // consecutifs pour declarer le service hors ligne. Le seuil evite
+        // la panne fantome d'un service qui met du temps a repondre.
+        if outcome.status != "up" {
+            self.consecutive_failures += 1;
+            if self.consecutive_failures < threshold.max(1) {
+                // L'echec n'est pas confirme : l'etat ne change pas, la
+                // disponibilite non plus, aucun incident n'est ouvert.
+                self.latency_ms = outcome.latency_ms;
+                self.message = outcome.message;
+                self.last_check = Some(now_ts());
+                return false;
+            }
+        } else {
+            // Le moindre succes confirme le retour.
+            self.consecutive_failures = 0;
         }
         let measured = true;
         let previous = self.status.clone();
@@ -542,72 +581,92 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
             if target.is_empty() {
                 return Probe::down("aucune cible configuree");
             }
-            let started = Instant::now();
-            let mut address = target;
-            let mut redirects = 0usize;
-            // Les redirections sont suivies a la main : le client ne les
-            // suit pas, la sonde compte les sauts et les limite. Le
-            // delai d'attente couvre chaque requete, la derniere
-            // comprise.
-            let response = loop {
-                let mut request = client.get(&address);
-                if let Some(credentials) = &cfg.auth {
-                    request = request.header(
-                        reqwest::header::AUTHORIZATION,
-                        crate::util::basic_auth_value(credentials),
-                    );
+            // Un service qui dort peut mettre plus de temps a repondre que
+            // le delai de la sonde : un essai de plus evite la panne
+            // fantome. Le second appel tombe sur un serveur deja rechauffe.
+            let mut essai = 0;
+            loop {
+                let outcome = http_probe_once(client, cfg, &target, timeout).await;
+                if outcome.message.as_deref() != Some("timeout") || essai >= PROBE_RETRIES {
+                    return outcome;
                 }
-                let response = match tokio::time::timeout(timeout, request.send()).await {
-                    Ok(Ok(response)) => response,
-                    Ok(Err(e)) => return Probe::down(sanitize_error(&e.to_string())),
-                    Err(_) => return Probe::down("timeout"),
-                };
-                let location = response
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|value| value.to_str().ok())
-                    .map(|value| value.to_string());
-                let next = match location {
-                    Some(location) if response.status().is_redirection() => {
-                        redirect_target(&address, &location, redirects)
-                    }
-                    _ => None,
-                };
-                match next {
-                    Some(next) => {
-                        redirects += 1;
-                        address = next;
-                    }
-                    None => break response,
-                }
-            };
-            let code = response.status().as_u16();
-            let latency = started.elapsed().as_millis() as u64;
-            if code == 401 || code == 403 {
-                Probe::protected(latency)
-            } else if let Some(expected) = cfg.expect_status {
-                if code == expected {
-                    Probe::up(latency)
-                } else {
-                    Probe {
-                        status: "down".to_string(),
-                        latency_ms: Some(latency),
-                        message: Some(format!("HTTP {code} instead of {expected}")),
-                    }
-                }
-            } else if (200..300).contains(&code) {
-                // Sans code attendu, toute reponse 2xx prouve que
-                // l'application repond.
-                Probe::up(latency)
-            } else {
-                Probe {
-                    status: "down".to_string(),
-                    latency_ms: Some(latency),
-                    message: Some(format!("HTTP {code}")),
-                }
+                essai += 1;
             }
         }
         other => Probe::down(format!("unsupported check kind: {other}")),
+    }
+}
+
+/// One HTTP probe: the request, the redirects it follows and the answer.
+///
+/// The timeout covers each request, the last one included.
+async fn http_probe_once(
+    client: &reqwest::Client,
+    cfg: &ServiceConfig,
+    target: &str,
+    timeout: Duration,
+) -> Probe {
+    let started = Instant::now();
+    let mut address = target.to_string();
+    let mut redirects = 0usize;
+    // Les redirections sont suivies a la main : le client ne les suit
+    // pas, la sonde compte les sauts et les limite.
+    let response = loop {
+        let mut request = client.get(&address);
+        if let Some(credentials) = &cfg.auth {
+            request = request.header(
+                reqwest::header::AUTHORIZATION,
+                crate::util::basic_auth_value(credentials),
+            );
+        }
+        let response = match tokio::time::timeout(timeout, request.send()).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(e)) => return Probe::down(sanitize_error(&e.to_string())),
+            Err(_) => return Probe::down("timeout"),
+        };
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.to_string());
+        let next = match location {
+            Some(location) if response.status().is_redirection() => {
+                redirect_target(&address, &location, redirects)
+            }
+            _ => None,
+        };
+        match next {
+            Some(next) => {
+                redirects += 1;
+                address = next;
+            }
+            None => break response,
+        }
+    };
+    let code = response.status().as_u16();
+    let latency = started.elapsed().as_millis() as u64;
+    if code == 401 || code == 403 {
+        Probe::protected(latency)
+    } else if let Some(expected) = cfg.expect_status {
+        if code == expected {
+            Probe::up(latency)
+        } else {
+            Probe {
+                status: "down".to_string(),
+                latency_ms: Some(latency),
+                message: Some(format!("HTTP {code} instead of {expected}")),
+            }
+        }
+    } else if (200..300).contains(&code) {
+        // Sans code attendu, toute reponse 2xx prouve que
+        // l'application repond.
+        Probe::up(latency)
+    } else {
+        Probe {
+            status: "down".to_string(),
+            latency_ms: Some(latency),
+            message: Some(format!("HTTP {code}")),
+        }
     }
 }
 
@@ -622,7 +681,7 @@ fn demo_probe(cfg: &ServiceConfig, stamp: u64) -> Probe {
     if (stamp / 240 + seed) % 13 == 0 {
         return Probe::down("connexion refusee (simulation)");
     }
-    Probe::up(12 + ((stamp * 7 + seed) % 180) as u64)
+    Probe::up(12 + ((stamp * 7 + seed) % 180))
 }
 
 /// Read a dot separated path inside a JSON payload.
@@ -1142,7 +1201,8 @@ pub fn spawn_monitor(state: AppState) {
                             entry.ha_entities = entities;
                         }
                         let previous = entry.status.clone();
-                        if entry.apply_probe(outcome, limit) {
+                        let threshold = cfg.failure_threshold.unwrap_or(1);
+                        if entry.apply_probe(outcome, limit, threshold) {
                             transitions.push((entry.name.clone(), previous, entry.status.clone()));
                             events.push((
                                 entry.name.clone(),
@@ -1204,21 +1264,61 @@ pub fn spawn_monitor(state: AppState) {
             let notify_config = { state.config.read().await.notify.clone() };
             let quiet = notify_config.is_quiet();
             let service_configs = { state.service_configs.read().await.clone() };
+            // Un service qui oscille ne doit pas produire une alerte par
+            // passage : au bout de trois bascules en quinze minutes, une
+            // seule alerte dit que le service est instable.
+            let mut bascules: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            {
+                let mut seen = state.transitions.write().await;
+                let now = now_ts();
+                for (name, _previous, _current) in &transitions {
+                    let entry = seen.entry(name.clone()).or_default();
+                    let (count, _instable) = crate::notify::count_transitions(entry, now);
+                    bascules.insert(name.clone(), count);
+                }
+            }
+
             for (name, _previous, current) in &transitions {
+                let application = service_configs.iter().find(|service| service.name == *name);
+                let wanted = application.map(|service| service.notify).unwrap_or(true);
+                // Une exclusion temporaire : l'etat change, l'alerte part.
+                let muet = application
+                    .and_then(|service| service.mute_until_epoch())
+                    .map(|jusqu_a| jusqu_a > now_ts())
+                    .unwrap_or(false);
+                if !wanted || muet || (quiet && current != "down") {
+                    continue;
+                }
+                let bascule = bascules.get(name).copied().unwrap_or(0);
+                if bascule >= crate::notify::FLAP_COUNT {
+                    // Une seule alerte par fenetre : le service oscille.
+                    if bascule == crate::notify::FLAP_COUNT {
+                        let title = format!("{} est instable", name);
+                        let message = format!(
+                            "{} · {} bascules en {} minutes",
+                            name,
+                            bascule,
+                            crate::notify::FLAP_WINDOW_SECONDS / 60
+                        );
+                        crate::notify::send(
+                            &state.http,
+                            &notify_config,
+                            name,
+                            "flap",
+                            &title,
+                            &message,
+                        )
+                        .await;
+                    }
+                    continue;
+                }
                 let title = if current == "down" {
                     format!("{} est hors ligne", name)
                 } else {
                     format!("{} est de nouveau en ligne", name)
                 };
                 let message = format!("{} · {}", name, current);
-                let wanted = service_configs
-                    .iter()
-                    .find(|service| service.name == *name)
-                    .map(|service| service.notify)
-                    .unwrap_or(true);
-                if !wanted || (quiet && current != "down") {
-                    continue;
-                }
                 crate::notify::send(&state.http, &notify_config, name, current, &title, &message)
                     .await;
             }
@@ -1267,8 +1367,20 @@ pub fn spawn_monitor(state: AppState) {
                 // la configuration a pu changer l'ordre de la liste.
                 if let Some(service) = guard.iter_mut().find(|s| s.name == name) {
                     if let Some(widget) = service.widgets.get_mut(widget_index) {
+                        // La serie garde les derniers releves : une
+                        // valeur qui monte dans le temps se voit d'un
+                        // coup d'oeil.
+                        let nombre = value
+                            .as_deref()
+                            .and_then(|texte| texte.trim().parse::<f64>().ok());
                         widget.value = value;
                         widget.error = error;
+                        if let Some(nombre) = nombre {
+                            widget.series.push_back(nombre);
+                            while widget.series.len() > WIDGET_SERIES_MAX {
+                                widget.series.pop_front();
+                            }
+                        }
                     }
                 }
             }
@@ -1289,9 +1401,31 @@ mod tests {
     }
 
     #[test]
+    fn un_seuil_de_trois_echecs_confirme_la_panne() {
+        let mut state = ServiceState::from_config(&service_config("Demo"));
+        // Un echec isole ne change rien : l'etat reste en attente et la
+        // disponibilite ne compte pas l'echec.
+        assert!(!state.apply_probe(Probe::down("panne"), 180, 3));
+        assert_eq!(state.status, "pending");
+        assert_eq!(state.total_count, 0);
+        assert_eq!(state.consecutive_failures, 1);
+        assert!(!state.apply_probe(Probe::down("panne"), 180, 3));
+        assert_eq!(state.status, "pending");
+        // Le troisieme echec consecutif confirme la panne.
+        assert!(state.apply_probe(Probe::down("panne"), 180, 3));
+        assert_eq!(state.status, "down");
+        assert_eq!(state.total_count, 1);
+        // Le moindre succes rend le service en ligne et reinitialise le
+        // compteur : pas d'attente du seuil pour le retour.
+        assert!(state.apply_probe(Probe::up(12), 180, 3));
+        assert_eq!(state.status, "up");
+        assert_eq!(state.consecutive_failures, 0);
+    }
+
+    #[test]
     fn skipped_probe_is_not_a_failure() {
         let mut state = ServiceState::from_config(&service_config("Demo"));
-        state.apply_probe(Probe::skipped(), 180);
+        state.apply_probe(Probe::skipped(), 180, 1);
         assert_eq!(state.status, "none");
         assert_eq!(state.total_count, 0);
         assert_eq!(state.ok_count, 0);
@@ -1303,25 +1437,25 @@ mod tests {
     #[test]
     fn outage_after_a_skipped_probe_is_reported() {
         let mut state = ServiceState::from_config(&service_config("Demo"));
-        state.apply_probe(Probe::skipped(), 180);
-        assert!(state.apply_probe(Probe::down("panne"), 180));
+        state.apply_probe(Probe::skipped(), 180, 1);
+        assert!(state.apply_probe(Probe::down("panne"), 180, 1));
         assert_eq!(state.status, "down");
     }
 
     #[test]
     fn first_successful_probe_is_not_a_recovery() {
         let mut state = ServiceState::from_config(&service_config("Demo"));
-        assert!(!state.apply_probe(Probe::up(12), 180));
-        assert!(state.apply_probe(Probe::down("panne"), 180));
-        assert!(state.apply_probe(Probe::up(9), 180));
+        assert!(!state.apply_probe(Probe::up(12), 180, 1));
+        assert!(state.apply_probe(Probe::down("panne"), 180, 1));
+        assert!(state.apply_probe(Probe::up(9), 180, 1));
     }
 
     #[test]
     fn uptime_ignores_skipped_probes() {
         let mut state = ServiceState::from_config(&service_config("Demo"));
-        state.apply_probe(Probe::up(12), 180);
-        state.apply_probe(Probe::skipped(), 180);
-        state.apply_probe(Probe::down("panne"), 180);
+        state.apply_probe(Probe::up(12), 180, 1);
+        state.apply_probe(Probe::skipped(), 180, 1);
+        state.apply_probe(Probe::down("panne"), 180, 1);
         assert_eq!(state.total_count, 2);
         assert_eq!(state.ok_count, 1);
         assert_eq!(state.uptime_pct, Some(50.0));
@@ -1332,7 +1466,7 @@ mod tests {
     fn history_is_bounded() {
         let mut state = ServiceState::from_config(&service_config("Demo"));
         for _ in 0..10 {
-            state.apply_probe(Probe::up(12), 4);
+            state.apply_probe(Probe::up(12), 4, 1);
         }
         assert_eq!(state.history.len(), 4);
     }
@@ -1340,8 +1474,8 @@ mod tests {
     #[test]
     fn buckets_aggregate_the_probes() {
         let mut state = ServiceState::from_config(&service_config("Demo"));
-        state.apply_probe(Probe::up(12), 180);
-        state.apply_probe(Probe::down("panne"), 180);
+        state.apply_probe(Probe::up(12), 180, 1);
+        state.apply_probe(Probe::down("panne"), 180, 1);
         let total: u32 = state.buckets.iter().map(|bucket| bucket.total).sum();
         let ok: u32 = state.buckets.iter().map(|bucket| bucket.ok).sum();
         assert_eq!(total, 2);

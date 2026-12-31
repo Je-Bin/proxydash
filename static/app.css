@@ -446,9 +446,29 @@ kbd {
   background: color-mix(in srgb, var(--text) 6%, transparent);
   border: 1px solid var(--border);
   border-radius: 8px;
+  /* La pastille ne doit pas depasser la tuile : le libelle est coupe
+     proprement plutot que de sortir de la carte. */
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 .widget b { font-variant-numeric: tabular-nums; font-size: 11.5px; }
-.widget span { color: var(--muted); font-size: 10.5px; }
+.widget-spark {
+  width: 30px;
+  height: 12px;
+  margin-left: 1px;
+  color: var(--accent);
+  flex: none;
+  align-self: center;
+}
+.widget span {
+  color: var(--muted);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 .widget.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 
 .tile-foot {

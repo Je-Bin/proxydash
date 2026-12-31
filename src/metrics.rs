@@ -47,10 +47,13 @@ fn fallback_rss() -> Option<u64> {
     }
 }
 
+/// Valeur mise en cache, avec le moment de la mesure.
+type CachedValue = std::sync::Arc<Mutex<Option<(Instant, Option<u64>)>>>;
+
 /// Cache court de la mesure, pour ne pas lire /proc a chaque requete.
 #[derive(Clone)]
 pub struct RssCache {
-    value: std::sync::Arc<Mutex<Option<(Instant, Option<u64>)>>>,
+    value: CachedValue,
     ttl: Duration,
 }
 

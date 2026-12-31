@@ -72,7 +72,7 @@ impl ClusterStatus {
                 .count();
             let noeuds = entree_cluster
                 .and_then(|entree| entree.get("nodes").and_then(|v| v.as_u64()))
-                .or_else(|| {
+                .or({
                     if entrees_noeuds > 0 {
                         Some(entrees_noeuds as u64)
                     } else {

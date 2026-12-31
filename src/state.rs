@@ -19,6 +19,10 @@ pub fn now_ts() -> i64 {
         .unwrap_or(0)
 }
 
+/// Cache de la liste des machines du cluster.
+pub type GuestCache =
+    Arc<tokio::sync::Mutex<Option<(std::time::Instant, Vec<crate::proxmox::types::Guest>)>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<RwLock<Config>>,
@@ -37,10 +41,15 @@ pub struct AppState {
     /// Derniere liste des machines du cluster, partagee par le moniteur et
     /// le suiveur d'invites : sans ce cache, le cluster etait interroge
     /// toutes les trois secondes pour la meme information.
-    pub guest_cache:
-        Arc<tokio::sync::Mutex<Option<(std::time::Instant, Vec<crate::proxmox::types::Guest>)>>>,
+    pub guest_cache: GuestCache,
+
     /// History of the outages, one entry per incident.
     pub incidents: Arc<RwLock<Vec<Incident>>>,
+    /// Moments of the last state changes, per application.
+    ///
+    /// They tell whether an application is unstable: three changes in a
+    /// quarter of an hour make one alert, not three.
+    pub transitions: Arc<RwLock<HashMap<String, Vec<i64>>>>,
     /// Fichier ou l'historique est conserve, quand il y a une configuration.
     pub history_path: Option<std::path::PathBuf>,
     pub http: reqwest::Client,
@@ -182,6 +191,7 @@ impl AppState {
             icons: crate::icon::IconCache::new(),
             guest_cache: Arc::new(tokio::sync::Mutex::new(None)),
             incidents: Arc::new(RwLock::new(Vec::new())),
+            transitions: Arc::new(RwLock::new(HashMap::new())),
             history_path: crate::history::path_for(config.source_path.as_deref()),
             http: strict,
             http_insecure: permissive,
@@ -235,6 +245,7 @@ impl AppState {
                         service.total_count,
                         &service.buckets,
                         &service.history,
+                        &service.widgets,
                     )
                 })
                 .collect()
@@ -275,6 +286,17 @@ impl AppState {
                     None
                 };
                 service.buckets = saved.buckets().into_iter().collect();
+                // Les series des widgets reprennent leur valeur : le
+                // graphique ne repart pas a zero.
+                for saved_widget in saved.widgets.iter() {
+                    if let Some(widget) = service
+                        .widgets
+                        .iter_mut()
+                        .find(|widget| widget.label == saved_widget.label)
+                    {
+                        widget.series = saved_widget.series.iter().copied().collect();
+                    }
+                }
                 service.history = saved.series.iter().copied().collect();
                 while service.history.len() > limit {
                     service.history.pop_front();
@@ -767,6 +789,7 @@ mod tests {
             5,
             &VecDeque::new(),
             &VecDeque::new(),
+            &[],
         ));
         history.incidents.push(Incident {
             service: "Partie".to_string(),

@@ -319,11 +319,12 @@ const UPSTREAM_TTL: Duration = Duration::from_secs(6 * 3600);
 /// Duree d'attente apres un echec, pour ne pas relancer dans la seconde.
 const UPSTREAM_RETRY: Duration = Duration::from_secs(300);
 
+/// Derniere version publiee connue, avec le moment de la lecture.
+type UpstreamEntry = (Option<String>, std::time::Instant);
 /// Cache des dernieres versions publiees, pour rester sous la limite de
 /// l'API GitHub (60 requetes par heure et par adresse sans jeton).
-fn upstream_cache() -> &'static Mutex<HashMap<String, (Option<String>, std::time::Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (Option<String>, std::time::Instant)>>> =
-        OnceLock::new();
+fn upstream_cache() -> &'static Mutex<HashMap<String, UpstreamEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, UpstreamEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -442,7 +443,7 @@ async fn fetch_latest_api(client: &reqwest::Client, repo: &str) -> Option<String
     payload
         .get("tag_name")
         .and_then(|tag| tag.as_str())
-        .map(|tag| clean_version(tag))
+        .map(clean_version)
 }
 
 /// Tag de release dans une adresse de redirection.
@@ -787,7 +788,7 @@ pub async fn detect(
     }
 
     if info.version.is_none() {
-        if let Some(family) = family_for(&cfg.name).filter(|family| family.probes.len() > 0) {
+        if let Some(family) = family_for(&cfg.name).filter(|family| !family.probes.is_empty()) {
             // L'URL de l'API prime : Home Assistant ecoute sur un port
             // propre, different de celui de l'interface web.
             let base = cfg
@@ -940,7 +941,7 @@ async fn fetch_json_version(
     };
     let version = version
         .map(|value| clean_version(&value))
-        .filter(|value| looks_like_version(&value));
+        .filter(|value| looks_like_version(value));
     let update = crate::services::extract_update(&payload, update_path);
     Some((version, update))
 }

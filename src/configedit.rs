@@ -27,6 +27,16 @@ fn write_lock() -> MutexGuard<'static, ()> {
 /// ecrit, et un lecteur concurrent voit soit l'ancien, soit le nouveau
 /// contenu.
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
+    // Une copie de securite : le fichier porte des secrets et l'ecriture
+    // se fait depuis l'interface. La version precedente permet de
+    // revenir en arriere.
+    let backup = path.with_extension("toml.bak");
+    if path.exists() {
+        if let Err(failure) = std::fs::copy(path, &backup) {
+            tracing::warn!("copie de securite impossible: {failure}");
+        }
+    }
+
     let temporary = path.with_extension("toml.tmp");
     std::fs::write(&temporary, content).map_err(|e| e.to_string())?;
 
@@ -441,6 +451,16 @@ fn attach_comments(rendered: &str, ancien: &str) -> String {
     out
 }
 
+/// Write the whole configuration file.
+///
+/// The content is validated first and the previous version is kept as a
+/// backup: an import from the interface must not be able to break the
+/// dashboard.
+pub fn write_config(path: &Path, content: &str) -> Result<(), String> {
+    validate(content)?;
+    write_atomic(path, content)
+}
+
 /// Add or replace a service, keeping the rest of the file untouched.
 pub fn upsert(path: &Path, service: &ServiceConfig) -> Result<(), String> {
     upsert_renamed(path, service, None)
@@ -618,11 +638,38 @@ pub fn reorder(path: &Path, names: &[String]) -> Result<(), String> {
 }
 
 #[cfg(test)]
+// Les tests construisent un objet champ par champ : c'est plus lisible
+// qu'un long bloc d'initialisation.
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 
     fn sample() -> &'static str {
         "# entete du fichier\n[server]\nport = 8080\n\n[[categories]]\nname = \"Media\"\n\n[[services]]\nname = \"Sonarr\"\nurl = \"http://sonarr.lan/\"\n\n[[services]]\nname = \"Radarr\"\nurl = \"http://radarr.lan/\"\n"
+    }
+
+    #[test]
+    fn une_copie_de_securite_est_ecrite_avant_la_modification() {
+        let dir = std::env::temp_dir().join(format!("proxydash-cfg-bak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("proxydash.toml");
+        std::fs::write(&path, sample()).unwrap();
+
+        let mut service = ServiceConfig::default();
+        service.name = "Test".to_string();
+        upsert(&path, &service).unwrap();
+
+        // La version precedente est conservee a cote du fichier.
+        let backup = dir.join("proxydash.toml.bak");
+        assert!(backup.exists(), "pas de copie de securite");
+        let avant = std::fs::read_to_string(&backup).unwrap();
+        assert!(
+            avant.contains("Sonarr"),
+            "la copie ne contient pas l'ancienne version"
+        );
+        let apres = std::fs::read_to_string(&path).unwrap();
+        assert!(apres.contains("Test"), "le fichier n'a pas ete modifie");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

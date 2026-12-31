@@ -468,7 +468,13 @@
         const value =
           widget.value === null || widget.value === undefined ? '—' : escapeHtml(widget.value);
         const unit = widget.unit ? ' ' + escapeHtml(widget.unit) : '';
-        return '<span class="widget"><b>' + value + unit + '</b><span>' + escapeHtml(widget.label) + '</span></span>';
+        /* La courbe du widget montre si la valeur monte dans le temps. */
+        const serie = Array.isArray(widget.series) ? widget.series : [];
+        const courbe = serie.length >= 2 ? sparkline(serie, 'widget-spark') : '';
+        return (
+          '<span class="widget"><b>' + value + unit + '</b>' + courbe +
+          '<span>' + escapeHtml(widget.label) + '</span></span>'
+        );
       })
       .join('');
     const favorite = state.favorites.indexOf(service.name) !== -1;
@@ -1216,6 +1222,9 @@
         (widget) =>
           '<div><span>' + escapeHtml(widget.label) + '</span><span>' +
           escapeHtml(widget.value === null || widget.value === undefined ? '—' : widget.value) +
+          (Array.isArray(widget.series) && widget.series.length >= 2
+            ? sparkline(widget.series, 'widget-spark')
+            : '') +
           '</span></div>',
       )
       .join('');
@@ -1236,6 +1245,7 @@
       (widgets ? '<h4 class="drawer-sub">Donnees en direct</h4><div class="detail-grid">' + widgets + '</div>' : '') +
       '<h4 class="drawer-sub">Disponibilite sur 7 jours</h4><div id="drawer-heat-7d"><p class="hint">Chargement de la disponibilite...</p></div>' +
       '<h4 class="drawer-sub">Disponibilite sur 24 heures</h4><div id="drawer-heat-24h"><p class="hint">Chargement de la disponibilite...</p></div>' +
+      '<h4 class="drawer-sub">Disponibilite sur 30 jours</h4><div id="drawer-heat-30d"><button class="btn" id="heat-30d-load" type="button">Charger 30 jours</button></div>' +
       message +
       '<div class="spark-box"><small>Disponibilite</small>' + sparkline(service.history || []) + '</div>';
 
@@ -1265,6 +1275,22 @@
       dayHolder.innerHTML = day === null
         ? '<p class="hint">Disponibilite indisponible.</p>'
         : heatmapGrid(day);
+    }
+    /* Trente jours : la grille est chargee a la demande, elle est bien
+       plus grande que celle de la semaine. */
+    const monthHolder = $('#drawer-heat-30d');
+    const monthButton = $('#heat-30d-load');
+    if (monthHolder && monthButton) {
+      monthButton.addEventListener('click', async () => {
+        monthButton.disabled = true;
+        monthButton.textContent = 'Chargement...';
+        const month = await fetchHeatmap(service.name, 24 * 30);
+        if (token !== state.drawerToken) return;
+        monthHolder.innerHTML =
+          month === null
+            ? '<p class="hint">Disponibilite indisponible.</p>'
+            : heatmapGrid(month);
+      });
     }
   }
 
@@ -2005,6 +2031,9 @@
     $('#report-csv').addEventListener('click', exportReportCsv);
 
     $('#manage-add').addEventListener('click', () => openServiceForm(null));
+    $('#manage-export').addEventListener('click', exportConfig);
+    $('#manage-import').addEventListener('click', () => $('#manage-import-file').click());
+    $('#manage-import-file').addEventListener('change', importConfig);
     $('#manage-list').addEventListener('click', (event) => {
       const edit = event.target.closest('[data-edit]');
       if (edit) {
@@ -2248,6 +2277,58 @@
       await loadManage();
     } catch (err) {
       toast('ko', 'Suppression impossible', err.message);
+    }
+  }
+
+  /* ---------------- export / import de la configuration ---------------- */
+
+  async function exportConfig() {
+    try {
+      const response = await apiFetch('/api/config/export');
+      if (!response.ok) {
+        throw new Error(errorMessage(await response.json().catch(() => ({})), response.status));
+      }
+      const text = await response.text();
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'proxydash.toml';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast('ok', 'Configuration exportee', 'proxydash.toml');
+    } catch (err) {
+      toast('ko', 'Export impossible', err.message);
+    }
+  }
+
+  async function importConfig(event) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const text = await file.text();
+    input.value = '';
+    const confirme = window.confirm(
+      'Remplacer la configuration par ' + file.name + ' ?\n\n' +
+        'La version actuelle est conservee dans proxydash.toml.bak.\n' +
+        "Si le fichier importe change le jeton d'API, l'interface sera verrouillee jusqu'a ce que le nouveau jeton soit saisi.",
+    );
+    if (!confirme) return;
+    try {
+      const response = await apiFetch('/api/config/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: text,
+      });
+      if (!response.ok) {
+        throw new Error(errorMessage(await response.json().catch(() => ({})), response.status));
+      }
+      toast('ok', 'Configuration importee', file.name);
+      await refresh();
+      await loadManage();
+    } catch (err) {
+      toast('ko', 'Import impossible', err.message);
     }
   }
 

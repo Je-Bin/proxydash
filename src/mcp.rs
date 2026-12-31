@@ -727,6 +727,9 @@ fn optional_string(value: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
+// Les tests construisent un objet champ par champ : c'est plus lisible
+// qu'un long bloc d'initialisation.
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 

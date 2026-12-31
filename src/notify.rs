@@ -130,8 +130,35 @@ enum Body {
 /// Maximum length of a message, Discord refuses anything longer.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
+/// Window in which the state changes of a service are counted.
+pub const FLAP_WINDOW_SECONDS: i64 = 15 * 60;
+
+/// Count the state changes of a service in the window.
+///
+/// The moments are kept in the list, the old ones are dropped. The count
+/// tells whether the service oscillates.
+pub fn count_transitions(moments: &mut Vec<i64>, now: i64) -> (usize, bool) {
+    moments.push(now);
+    let limite = now - FLAP_WINDOW_SECONDS;
+    moments.retain(|moment| *moment > limite);
+    let count = moments.len();
+    (count, count >= FLAP_COUNT)
+}
+
+/// Number of changes in the window that make a service unstable.
+///
+/// Three changes in a quarter of an hour mean a service that oscillates:
+/// one alert is sent, not one per change.
+pub const FLAP_COUNT: usize = 3;
+
 fn build(config: &NotifyConfig, service: &str, status: &str, title: &str, message: &str) -> Body {
-    let priority = if status == "down" { 5 } else { 3 };
+    // Une alerte d'oscillation est plus importante qu'un retour en ligne,
+    // moins qu'une panne.
+    let priority = match status {
+        "down" => 5,
+        "flap" => 4,
+        _ => 3,
+    };
     let tags = if status == "down" {
         vec!["rotating_light".to_string()]
     } else {
@@ -233,6 +260,21 @@ fn has_path(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trois_bascules_en_quinze_minutes_font_un_service_instable() {
+        let mut moments: Vec<i64> = Vec::new();
+        let debut = 1_700_000_000;
+        assert_eq!(count_transitions(&mut moments, debut).0, 1);
+        assert_eq!(count_transitions(&mut moments, debut + 60).0, 2);
+        let (compte, instable) = count_transitions(&mut moments, debut + 120);
+        assert_eq!(compte, 3);
+        assert!(instable);
+        // Hors de la fenetre, le compteur repart de zero.
+        let (compte, instable) = count_transitions(&mut moments, debut + 20 * 60);
+        assert_eq!(compte, 1);
+        assert!(!instable);
+    }
+
     use super::*;
 
     fn time(hour: u32, minute: u32) -> chrono::NaiveTime {

@@ -262,7 +262,7 @@ fn icon_links(html: &str) -> Vec<String> {
         }
     }
 
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
     found.into_iter().map(|(_, href)| href).collect()
 }
 
@@ -557,13 +557,13 @@ async fn lookup(base: &str) -> Result<Icon, String> {
             if status == StatusCode::OK {
                 let candidates = icon_links(&html);
                 if candidates.is_empty() {
-                    tracing::debug!("icon {}: aucune balise icon dans la page", origin_of(&base));
+                    tracing::debug!("icon {}: aucune balise icon dans la page", origin_of(base));
                 }
                 for href in candidates {
                     let icon_url = resolve(&final_url, &href);
                     tracing::debug!(
                         "icon {}: {} -> {}",
-                        origin_of(&base),
+                        origin_of(base),
                         origin_of(&final_url),
                         origin_of(&icon_url)
                     );
@@ -572,11 +572,11 @@ async fn lookup(base: &str) -> Result<Icon, String> {
                     }
                 }
             } else {
-                tracing::debug!("icon {}: page HTTP {}", origin_of(&base), status);
+                tracing::debug!("icon {}: page HTTP {}", origin_of(base), status);
             }
         }
         None => {
-            tracing::debug!("icon {}: page injoignable", origin_of(&base));
+            tracing::debug!("icon {}: page injoignable", origin_of(base));
         }
     }
 

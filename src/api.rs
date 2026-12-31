@@ -26,6 +26,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/incidents", get(incidents_endpoint))
         .route("/api/report", get(report_endpoint))
         .route("/api/config", get(config_endpoint))
+        .route("/api/config/export", get(export_config))
+        .route("/api/config/import", post(import_config))
         .route(
             "/api/config/services",
             get(config_services).post(create_service),
@@ -50,7 +52,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/guests/{kind}/{vmid}/{action}", post(guest_action))
         .route("/mcp", post(crate::mcp::handle));
 
-    let protected = Router::new()
+    Router::new()
         .merge(web::routes().layer(tower_http::compression::CompressionLayer::new()))
         .merge(api)
         // Point de controle unique : toute requete qui modifie l'etat
@@ -64,9 +66,7 @@ pub fn router(state: AppState) -> Router {
             require_basic_auth,
         ))
         .layer(tower_http::trace::TraceLayer::new_for_http())
-        .with_state(state);
-
-    protected
+        .with_state(state)
 }
 
 /// Optional HTTP basic authentication for the whole dashboard.
@@ -219,12 +219,10 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
     .await;
 
     let mut tasks: Vec<Task> = Vec::new();
-    for list in task_lists {
-        if let Ok(list) = list {
-            tasks.extend(list);
-        }
+    for list in task_lists.into_iter().flatten() {
+        tasks.extend(list);
     }
-    tasks.sort_by(|a, b| b.starttime.cmp(&a.starttime));
+    tasks.sort_by_key(|task| std::cmp::Reverse(task.starttime));
     tasks.truncate(50);
 
     let metrics: Map<String, Value> = {
@@ -576,6 +574,56 @@ async fn config_endpoint(State(state): State<AppState>) -> Result<Json<Value>, A
         "path": path.map(|p| p.display().to_string()),
         "writable": writable,
     })))
+}
+
+/// Export the configuration file.
+///
+/// The file holds secrets (passwords, API keys, tokens): the token is
+/// required, like for the other writes.
+async fn export_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    authorize(&state, &headers).await?;
+    let path = { state.config.read().await.source_path.clone() }
+        .ok_or_else(|| AppError::BadRequest("configuration without file".to_string()))?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|failure| AppError::Internal(failure.to_string()))?;
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; charset=utf-8".to_string(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"proxydash.toml\"".to_string(),
+            ),
+        ],
+        text,
+    )
+        .into_response())
+}
+
+/// Import a configuration file.
+///
+/// The content is validated before being written: an unreadable TOML
+/// would leave the dashboard without any tile. The previous version is kept
+/// as a backup.
+async fn import_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
+    let path = { state.config.read().await.source_path.clone() }
+        .ok_or_else(|| AppError::BadRequest("configuration without file".to_string()))?;
+    let text = String::from_utf8_lossy(&body).to_string();
+    toml::from_str::<toml::Value>(&text)
+        .map_err(|failure| AppError::BadRequest(format!("invalid TOML: {failure}")))?;
+    crate::configedit::write_config(&path, &text).map_err(AppError::Internal)?;
+    reload_config(&state).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// Reload the configuration file after an edit.
@@ -1260,9 +1308,68 @@ fn is_write(method: &Method) -> bool {
     !matches!(method, &Method::GET | &Method::HEAD | &Method::OPTIONS)
 }
 
+async fn events_stream(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let receiver = state.events.subscribe();
+    // Une connexion SSE reste ouverte longtemps. On lui donne une duree de
+    // vie maximale : le navigateur se reconnecte seul, et surtout l'arret
+    // du serveur n'attend pas une connexion qui ne se termine jamais.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+    let stream = futures_util::stream::unfold(receiver, move |mut receiver| async move {
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            match receiver.recv().await {
+                Ok(payload) => {
+                    let event = Event::default()
+                        .event("message")
+                        .json_data(payload)
+                        .unwrap_or_else(|_| Event::default().event("message"));
+                    return Some((Ok(event), receiver));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
 #[cfg(test)]
+// Les tests construisent un objet champ par champ : c'est plus lisible
+// qu'un long bloc d'initialisation.
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn l_export_de_la_configuration_exige_le_jeton() {
+        use crate::config::ServerConfig;
+        let mut config = crate::config::Config::default();
+        config.server = ServerConfig {
+            api_token: Some("jeton".to_string()),
+            ..ServerConfig::default()
+        };
+        let state = AppState::new(
+            std::sync::Arc::new(config),
+            crate::proxmox::Backend::unavailable(),
+        );
+
+        // Sans jeton : refuse, comme toute ecriture.
+        let erreur = export_config(State(state.clone()), HeaderMap::new())
+            .await
+            .unwrap_err();
+        assert!(matches!(erreur, AppError::Unauthorized));
+
+        // Avec le jeton : l'authentification passe ; le refus vient alors
+        // de l'absence de fichier de configuration.
+        let headers = headers_with(&[("x-api-token", "jeton")]);
+        let erreur = export_config(State(state), headers).await.unwrap_err();
+        assert!(matches!(erreur, AppError::BadRequest(_)));
+    }
 
     #[test]
     fn une_version_pve_est_lue_sur_le_noeud() {
@@ -1470,34 +1577,4 @@ mod tests {
         assert!(is_write(&Method::DELETE));
         assert!(is_write(&Method::PATCH));
     }
-}
-
-async fn events_stream(
-    State(state): State<AppState>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let receiver = state.events.subscribe();
-    // Une connexion SSE reste ouverte longtemps. On lui donne une duree de
-    // vie maximale : le navigateur se reconnecte seul, et surtout l'arret
-    // du serveur n'attend pas une connexion qui ne se termine jamais.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
-    let stream = futures_util::stream::unfold(receiver, move |mut receiver| async move {
-        loop {
-            if tokio::time::Instant::now() >= deadline {
-                return None;
-            }
-            match receiver.recv().await {
-                Ok(payload) => {
-                    let event = Event::default()
-                        .event("message")
-                        .json_data(payload)
-                        .unwrap_or_else(|_| Event::default().event("message"));
-                    return Some((Ok(event), receiver));
-                }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => return None,
-            }
-        }
-    });
-
-    Sse::new(stream).keep_alive(KeepAlive::default())
 }

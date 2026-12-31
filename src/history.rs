@@ -53,6 +53,17 @@ pub struct ServiceHistory {
     /// sinon.
     #[serde(default)]
     pub series: Vec<f64>,
+    /// Series of the widgets, by label.
+    #[serde(default)]
+    pub widgets: Vec<WidgetHistory>,
+}
+
+/// Series of one widget.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetHistory {
+    pub label: String,
+    #[serde(default)]
+    pub series: Vec<f64>,
 }
 
 impl ServiceHistory {
@@ -63,6 +74,7 @@ impl ServiceHistory {
         total_count: u64,
         buckets: &VecDeque<CheckBucket>,
         series: &VecDeque<f64>,
+        widgets: &[crate::services::WidgetState],
     ) -> Self {
         let mut ts = Vec::with_capacity(buckets.len());
         let mut ok = Vec::with_capacity(buckets.len());
@@ -80,6 +92,13 @@ impl ServiceHistory {
             ok,
             total,
             series: series.iter().copied().collect(),
+            widgets: widgets
+                .iter()
+                .map(|widget| WidgetHistory {
+                    label: widget.label.clone(),
+                    series: widget.series.iter().copied().collect(),
+                })
+                .collect(),
         }
     }
 
@@ -212,7 +231,7 @@ mod tests {
         let history = History {
             version: FORMAT_VERSION,
             saved_at: 1_700_000_300,
-            services: vec![ServiceHistory::new(name, 7, 9, &buckets, &series)],
+            services: vec![ServiceHistory::new(name, 7, 9, &buckets, &series, &[])],
             incidents: vec![Incident {
                 service: name.to_string(),
                 start: 1_700_000_100,

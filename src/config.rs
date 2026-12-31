@@ -50,7 +50,7 @@ fn default_group() -> String {
     "Applications".to_string()
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct Config {
     #[serde(default)]
     pub server: ServerConfig,
@@ -73,21 +73,6 @@ pub struct Config {
     /// File the configuration was read from, when there is one.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            server: ServerConfig::default(),
-            proxmox: ProxmoxConfig::default(),
-            dashboard: DashboardConfig::default(),
-            services: Vec::new(),
-            checks: Vec::new(),
-            notify: crate::notify::NotifyConfig::default(),
-            categories: Vec::new(),
-            source_path: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -208,23 +193,13 @@ impl Default for DashboardConfig {
 }
 
 /// How a category is displayed in the sidebar and on the tiles.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct CategoryConfig {
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
     pub color: Option<String>,
-}
-
-impl Default for CategoryConfig {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            icon: None,
-            color: None,
-        }
-    }
 }
 
 /// One tile of the dashboard: an application, its status probe and its widgets.
@@ -294,6 +269,16 @@ pub struct ServiceConfig {
     pub expect_status: Option<u16>,
     #[serde(default = "default_check_timeout")]
     pub timeout_ms: u64,
+    /// Number of consecutive failures before the service is declared down.
+    ///
+    /// One by default. With three, a single failed probe opens no incident:
+    /// a service that answers slowly is not a service that is down.
+    #[serde(default)]
+    pub failure_threshold: Option<u32>,
+    /// Moment until which the alerts are muted, for example
+    /// "2026-12-31T18:00:00". The state still changes, the alerts do not.
+    #[serde(default)]
+    pub mute_until: Option<String>,
     #[serde(default)]
     pub widgets: Vec<WidgetConfig>,
 }
@@ -322,8 +307,26 @@ impl Default for ServiceConfig {
             interval_seconds: default_check_interval(),
             expect_status: None,
             timeout_ms: default_check_timeout(),
+            failure_threshold: None,
+            mute_until: None,
             widgets: Vec::new(),
         }
+    }
+}
+
+impl ServiceConfig {
+    /// Moment until which the alerts of this application are muted.
+    ///
+    /// The date is read in the local time, "2026-12-31T18:00:00". A date
+    /// in the past mutes nothing.
+    pub fn mute_until_epoch(&self) -> Option<i64> {
+        let text = self.mute_until.as_deref()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S").ok()?;
+        let moment = naive.and_local_timezone(chrono::Local).single()?;
+        Some(moment.timestamp())
     }
 }
 
@@ -439,6 +442,8 @@ impl CheckConfig {
             interval_seconds: self.interval_seconds,
             expect_status: self.expect_status,
             timeout_ms: self.timeout_ms,
+            failure_threshold: None,
+            mute_until: None,
             widgets: Vec::new(),
         }
     }
@@ -561,5 +566,35 @@ impl Config {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn une_date_d_exclusion_est_lue() {
+        let moment = ServiceConfig {
+            mute_until: Some("2030-12-31T18:00:00".to_string()),
+            ..ServiceConfig::default()
+        }
+        .mute_until_epoch()
+        .expect("date lue");
+        assert!(moment > chrono::Local::now().timestamp());
+        // Une date passee ne mute plus rien.
+        let passe = ServiceConfig {
+            mute_until: Some("2000-01-01T00:00:00".to_string()),
+            ..ServiceConfig::default()
+        }
+        .mute_until_epoch()
+        .expect("date lue");
+        assert!(passe < chrono::Local::now().timestamp());
+        // Une date illisible non plus.
+        let illisible = ServiceConfig {
+            mute_until: Some("demain".to_string()),
+            ..ServiceConfig::default()
+        };
+        assert!(illisible.mute_until_epoch().is_none());
     }
 }

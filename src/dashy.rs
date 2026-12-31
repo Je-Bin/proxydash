@@ -151,6 +151,8 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
             interval_seconds: 60,
             expect_status: None,
             timeout_ms: 5000,
+            failure_threshold: None,
+            mute_until: None,
             widgets: Vec::new(),
         });
     }

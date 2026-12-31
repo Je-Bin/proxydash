@@ -21,6 +21,19 @@ fn wave(t: u64, period: u64, phase: f64) -> f64 {
     ((x.sin() + 1.0) / 2.0).clamp(0.0, 1.0)
 }
 
+/// Ligne de demonstration : identifiant, nom, type, noeud, etat, memoire,
+/// cpu, disque.
+type DemoGuest = (
+    u64,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    u64,
+    u64,
+    u64,
+);
+
 #[derive(Clone)]
 pub struct DemoCluster;
 
@@ -114,7 +127,7 @@ impl DemoCluster {
 
     pub fn guests(&self) -> Vec<Guest> {
         let t = now();
-        let raw: [(u64, &str, &str, &str, &str, u64, u64, u64); 12] = [
+        let raw: [DemoGuest; 12] = [
             (100, "media-server", "qemu", "pve-01", "running", 8, 4, 120),
             (101, "homelab-dns", "lxc", "pve-01", "running", 2, 1, 32),
             (102, "nas-backup", "lxc", "pve-02", "running", 4, 2, 64),
@@ -330,6 +343,8 @@ pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
             interval_seconds: 60,
             expect_status: None,
             timeout_ms: 5000,
+            failure_threshold: None,
+            mute_until: None,
             widgets: widgets
                 .into_iter()
                 .map(|(label, path, unit)| WidgetConfig {
