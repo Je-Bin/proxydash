@@ -2,6 +2,55 @@
 
 All notable changes to Proxydash are documented in this file.
 
+## 1.2.0 - 31 December 2026
+
+The availability history survives a restart: the incidents, the availability
+buckets and the probe counters are written to disk and read back at startup.
+
+### New
+
+- **The history is written to disk.** The file `proxydash-history.json` is
+  written next to the configuration file, or where `PROXYDASH_HISTORY` points
+  to. Before, everything was kept in memory: a restart, a crash or a reboot
+  of the host erased the incidents, the heatmap and the uptime of every
+  application.
+- **It is restored before the first supervision round**, so the counters, the
+  five minute buckets and the incidents resume where they stopped. The last
+  probe is not replayed: the supervision resumes immediately instead of
+  waiting for a full interval.
+- **Incidents are written immediately**, when they open and when they close.
+  The rest is written every 30 minutes.
+- **32 days of availability buckets** are kept, instead of seven: a month of
+  31 days fits entirely in the monthly report, whatever the day of the month.
+  The uptime of a tile becomes cumulative across restarts.
+- A missing, unreadable or outdated file is ignored: the dashboard always
+  starts, with an empty history. The file is written atomically and keeps
+  the permissions 0600.
+- The incidents of an application that left the configuration are dropped, so
+  the file does not grow without bound.
+
+### Code
+
+- new module `src/history.rs`: the file format, the atomic write, the load
+  and the periodic saver;
+- `src/services.rs`: `MAX_BUCKETS` goes from 2016 to 9216 buckets;
+- `src/state.rs`: `history_snapshot`, `restore_history` and
+  `persist_history`;
+- `src/main.rs`: the restore before the first round, the periodic saver and
+  the final write on shutdown.
+
+### Tests
+
+113 tests, 104 in 1.1.3: round trip of the file, unreadable file, unknown
+format, missing file, permissions, path resolution, retention, restoration of
+the counters and of the incidents, and the ignoring of an application that
+left the configuration.
+
+### Documentation
+
+The documentation is now in English: the twelve release notes, the changelog
+and the README, which follows the layout of the reference page.
+
 ## 1.1.3 - 31 December 2026
 
 ### Fixes

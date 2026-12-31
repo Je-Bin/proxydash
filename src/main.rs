@@ -3,6 +3,7 @@ mod config;
 mod configedit;
 mod dashy;
 mod error;
+mod history;
 mod icon;
 mod mcp;
 mod metrics;
@@ -105,6 +106,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = AppState::new(Arc::new(config), backend);
 
+    // L'historique est restaure avant le premier tour de supervision : sinon
+    // le premier tour repart de zero et ecrase ce qui vient d'etre lu.
+    if let Some(path) = state.history_path.clone() {
+        match crate::history::load(&path) {
+            Some(history) => {
+                let applications = history.services.len();
+                let incidents = history.incidents.len();
+                state.restore_history(history).await;
+                tracing::info!(
+                    "historique restaure : {applications} applications, {incidents} incidents"
+                );
+            }
+            None => {
+                tracing::info!("aucun historique a restaurer : l'historique repart a zero");
+            }
+        }
+        crate::history::spawn_saver(state.clone());
+    }
+
     tokio::spawn(state.clone().spawn_metrics_collector());
     tokio::spawn(state.clone().spawn_config_watcher());
     tokio::spawn(state.clone().spawn_summary());
@@ -150,6 +170,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let waited = tokio::time::timeout(std::time::Duration::from_secs(8), &mut server).await;
             if waited.is_err() {
                 tracing::warn!("arret force : des connexions etaient encore ouvertes");
+            }
+            // L'historique est ecrit une derniere fois : un arret propre ne
+            // doit pas perdre les derniers controles.
+            if let Err(failure) = state.persist_history().await {
+                tracing::warn!("historique non enregistre: {failure}");
             }
         }
     }

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Timelike, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, RwLock};
 
 use crate::config::Config;
@@ -41,6 +41,8 @@ pub struct AppState {
         Arc<tokio::sync::Mutex<Option<(std::time::Instant, Vec<crate::proxmox::types::Guest>)>>>,
     /// History of the outages, one entry per incident.
     pub incidents: Arc<RwLock<Vec<Incident>>>,
+    /// Fichier ou l'historique est conserve, quand il y a une configuration.
+    pub history_path: Option<std::path::PathBuf>,
     pub http: reqwest::Client,
     /// Client qui accepte les certificats auto-signes, reserve aux
     /// applications qui en utilisent.
@@ -51,7 +53,7 @@ pub struct AppState {
 }
 
 /// One outage of a service.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Incident {
     pub service: String,
     pub start: i64,
@@ -180,6 +182,7 @@ impl AppState {
             icons: crate::icon::IconCache::new(),
             guest_cache: Arc::new(tokio::sync::Mutex::new(None)),
             incidents: Arc::new(RwLock::new(Vec::new())),
+            history_path: crate::history::path_for(config.source_path.as_deref()),
             http: strict,
             http_insecure: permissive,
             events,
@@ -217,6 +220,101 @@ impl AppState {
         let mut guard = self.guest_cache.lock().await;
         *guard = Some((std::time::Instant::now(), guests.clone()));
         Ok(guests)
+    }
+
+    /// Copie de l'historique courant, prete a etre ecrite sur disque.
+    pub async fn history_snapshot(&self) -> crate::history::History {
+        let entries = {
+            let services = self.services.read().await;
+            services
+                .iter()
+                .map(|service| {
+                    crate::history::ServiceHistory::new(
+                        &service.name,
+                        service.ok_count,
+                        service.total_count,
+                        &service.buckets,
+                        &service.history,
+                    )
+                })
+                .collect()
+        };
+        let incidents = { self.incidents.read().await.clone() };
+        crate::history::History {
+            version: crate::history::FORMAT_VERSION,
+            saved_at: now_ts(),
+            services: entries,
+            incidents,
+        }
+    }
+
+    /// Restaure l'historique lu sur disque.
+    ///
+    /// Les compteurs, les seaux de disponibilite et la serie recente
+    /// reprennent leur valeur. La derniere sonde est remise a zero : la
+    /// supervision reprend immediatement au lieu d'attendre un intervalle
+    /// entier. Les incidents d'une application disparue du fichier de
+    /// configuration sont oublies.
+    pub async fn restore_history(&self, history: crate::history::History) {
+        let limit = { self.config.read().await.dashboard.history_limit.min(180) };
+        {
+            let mut services = self.services.write().await;
+            for service in services.iter_mut() {
+                let Some(saved) = history
+                    .services
+                    .iter()
+                    .find(|item| item.name == service.name)
+                else {
+                    continue;
+                };
+                service.ok_count = saved.ok_count;
+                service.total_count = saved.total_count;
+                service.uptime_pct = if saved.total_count > 0 {
+                    Some(saved.ok_count as f64 / saved.total_count as f64 * 100.0)
+                } else {
+                    None
+                };
+                service.buckets = saved.buckets().into_iter().collect();
+                service.history = saved.series.iter().copied().collect();
+                while service.history.len() > limit {
+                    service.history.pop_front();
+                }
+                // La derniere sonde n'est pas rejouee : la supervision
+                // reprend immediatement.
+                service.last_check = None;
+            }
+        }
+        let names: Vec<String> = {
+            self.services
+                .read()
+                .await
+                .iter()
+                .map(|service| service.name.clone())
+                .collect()
+        };
+        let mut kept: Vec<Incident> = history
+            .incidents
+            .into_iter()
+            .filter(|incident| names.contains(&incident.service))
+            .collect();
+        while kept.len() > 1000 {
+            kept.remove(0);
+        }
+        *self.incidents.write().await = kept;
+    }
+
+    /// Ecrit l'historique sur disque.
+    ///
+    /// L'ecriture sort de la boucle d'evenements : elle ne bloque pas la
+    /// supervision.
+    pub async fn persist_history(&self) -> Result<(), String> {
+        let Some(path) = self.history_path.clone() else {
+            return Ok(());
+        };
+        let history = self.history_snapshot().await;
+        tokio::task::spawn_blocking(move || crate::history::save(&path, &history))
+            .await
+            .map_err(|failure| failure.to_string())?
     }
 
     /// Remplace le backend Proxmox, par exemple apres une connexion.
@@ -591,5 +689,98 @@ impl AppState {
                 seen.drain(0..seen.len() - 400);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn etat_avec_service(nom: &str) -> AppState {
+        let mut config = crate::config::Config::default();
+        config.services.push(crate::config::ServiceConfig {
+            name: nom.to_string(),
+            ..Default::default()
+        });
+        AppState::new(
+            Arc::new(config),
+            crate::proxmox::Backend::unavailable(),
+        )
+    }
+
+    #[tokio::test]
+    async fn un_historique_restaure_les_compteurs_et_les_incidents() {
+        let state = etat_avec_service("Demo");
+        {
+            let mut services = state.services.write().await;
+            let service = services.first_mut().expect("application presente");
+            service.ok_count = 12;
+            service.total_count = 13;
+            service.buckets.push_back(crate::services::CheckBucket {
+                ts: 1_700_000_000,
+                ok: 1,
+                total: 1,
+            });
+            service.buckets.push_back(crate::services::CheckBucket {
+                ts: 1_700_000_300,
+                ok: 0,
+                total: 1,
+            });
+            service.history.push_back(1.0);
+        }
+        state.incidents.write().await.push(Incident {
+            service: "Demo".to_string(),
+            start: 1_700_000_000,
+            end: Some(1_700_000_100),
+            duration: Some(100),
+        });
+
+        let snapshot = state.history_snapshot().await;
+
+        // Un etat neuf, comme apres un redemarrage du service.
+        let neuf = etat_avec_service("Demo");
+        assert_eq!(neuf.services.read().await[0].total_count, 0);
+        neuf.restore_history(snapshot).await;
+
+        let services = neuf.services.read().await;
+        assert_eq!(services[0].ok_count, 12);
+        assert_eq!(services[0].total_count, 13);
+        assert_eq!(services[0].buckets.len(), 2);
+        assert_eq!(services[0].buckets[0].ts, 1_700_000_000);
+        assert_eq!(services[0].history.len(), 1);
+        // La derniere sonde n'est pas rejouee : la supervision reprend
+        // immediatement.
+        assert!(services[0].last_check.is_none());
+        drop(services);
+        assert_eq!(neuf.incidents.read().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn un_historique_d_une_application_disparue_est_ignore() {
+        let state = etat_avec_service("Demo");
+        let mut history = crate::history::History {
+            version: crate::history::FORMAT_VERSION,
+            saved_at: 0,
+            services: Vec::new(),
+            incidents: Vec::new(),
+        };
+        history.services.push(crate::history::ServiceHistory::new(
+            "Partie",
+            5,
+            5,
+            &VecDeque::new(),
+            &VecDeque::new(),
+        ));
+        history.incidents.push(Incident {
+            service: "Partie".to_string(),
+            start: 1,
+            end: None,
+            duration: None,
+        });
+        state.restore_history(history).await;
+
+        // L'application n'existe plus : son historique n'est pas conserve.
+        assert!(state.incidents.read().await.is_empty());
+        assert_eq!(state.services.read().await[0].total_count, 0);
     }
 }

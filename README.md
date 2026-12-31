@@ -9,7 +9,7 @@
 
 **Dashy's replacement for your self-hosted services — in Rust, in a single 3.4 MiB binary.**
 
-Version **1.1.3**, stable.
+Version **1.2.0**, stable.
 
 > The documentation is in English; the dashboard interface is still in French.
 
@@ -425,6 +425,25 @@ dashboard open, and the new tiles appear within seconds, without restarting
 the service. The availability history is kept for the services that stay in
 the configuration.
 
+## Availability history
+
+The incidents, the availability buckets and the probe counters are written to
+disk, so they survive a restart, a crash or a reboot of the host.
+
+- The file is `proxydash-history.json`, written **next to the configuration
+  file** (`/etc/proxydash/proxydash-history.json` with the unit shipped in
+  this repository). `PROXYDASH_HISTORY` overrides the location.
+- It is written every 30 minutes, and immediately whenever an incident opens
+  or closes.
+- It holds **32 days** of five minute buckets per application: a month of
+  31 days fits entirely in the monthly report, whatever the day of the month.
+- The uptime of a tile becomes cumulative: it no longer restarts at 100 % when
+  the service restarts.
+- A missing, unreadable or outdated file is ignored: the dashboard always
+  starts, with an empty history.
+- The file holds no secret: the names of the applications and the time of the
+  outages only.
+
 ## Command line
 
 ~~~text
@@ -441,7 +460,8 @@ proxydash [options] [config.toml]
 Environment variables: `PROXYDASH_CONFIG`, `PROXYDASH_HOST`,
 `PROXYDASH_PORT`, `PROXYDASH_API_TOKEN`, `PROXYDASH_ENDPOINT`,
 `PROXYDASH_TOKEN_ID`, `PROXYDASH_SECRET`, `PROXYDASH_DEMO`,
-`PROXYDASH_VERIFY_TLS`.
+`PROXYDASH_VERIFY_TLS`, `PROXYDASH_HISTORY` (file of the availability
+history, next to the configuration file by default).
 
 ### Demo mode
 

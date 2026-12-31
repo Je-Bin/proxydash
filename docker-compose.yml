@@ -6,7 +6,9 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./proxydash.toml:/etc/proxydash/proxydash.toml:ro
+      # Le fichier de configuration est ecrit par le tableau de bord : le
+      # montage ne peut pas etre en lecture seule.
+      - ./proxydash.toml:/etc/proxydash/proxydash.toml
     environment:
       PROXYDASH_HOST: "0.0.0.0"
       PROXYDASH_PORT: "8080"

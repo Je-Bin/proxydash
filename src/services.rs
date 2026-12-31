@@ -3,13 +3,16 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::Datelike;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{ServiceConfig, WidgetConfig};
 use crate::state::{AppState, ServerEvent};
 
-/// Seven days of five minute buckets.
-pub const MAX_BUCKETS: usize = 2016;
+/// Trente-deux jours de seaux de cinq minutes.
+///
+/// La retention couvre un mois entier : le rapport mensuel mesure un mois,
+/// pas la semaine qui precedait le redemarrage.
+pub const MAX_BUCKETS: usize = crate::history::MAX_BUCKETS;
 
 /// Number of redirections a probe is allowed to follow.
 const MAX_REDIRECTS: usize = 3;
@@ -186,7 +189,7 @@ pub struct GuestRef {
 }
 
 /// Five minute bucket used to draw the availability heatmap.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckBucket {
     pub ts: i64,
     pub ok: u32,
@@ -220,7 +223,7 @@ pub struct ServiceState {
     /// Recent probes, oldest first. A deque keeps the removal of the
     /// oldest value cheap.
     pub history: VecDeque<f64>,
-    /// Availability buckets, five minutes each, seven days of history.
+    /// Availability buckets, five minutes each, thirty-two days of history.
     /// They stay on the server: the heatmap is computed there and the
     /// browser only receives the finished grid.
     #[serde(skip)]
@@ -1159,6 +1162,15 @@ pub fn spawn_monitor(state: AppState) {
                 }
                 while incidents.len() > 1000 {
                     incidents.remove(0);
+                }
+            }
+
+            // Un incident est une donnee precieuse : il est ecrit aussitot,
+            // sans attendre la sauvegarde periodique. Un arret brutal entre
+            // deux tours ne doit pas perdre une panne.
+            if !transitions.is_empty() {
+                if let Err(failure) = state.persist_history().await {
+                    tracing::warn!("historique non enregistre: {failure}");
                 }
             }
 
