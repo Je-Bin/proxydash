@@ -690,6 +690,10 @@ units. The script asks `/api/health` and checks that the history file is
 still being written -- a file that is not rewritten means the supervision
 has stopped -- then posts to ntfy. The timer runs it every five minutes.
 
+The alert channel is read from `NTFY_URL`, `NTFY_TOPIC` and `NTFY_AUTH`
+(the file holding the ntfy password, `/root/.netadmin-ntfy-pass` by
+default). Without that file, the script logs the problem and sends nothing.
+
 ~~~bash
 sudo install -m 0755 ci/surveillance.sh /usr/local/bin/proxydash-surveillance
 sudo cp systemd/proxydash-surveillance.service systemd/proxydash-surveillance.timer /etc/systemd/system/

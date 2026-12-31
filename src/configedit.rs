@@ -238,6 +238,16 @@ pub fn render_service(service: &ServiceConfig) -> String {
     if service.verify_tls == Some(false) {
         out.push_str("verify_tls = false\n");
     }
+    if let Some(threshold) = service.failure_threshold {
+        if threshold > 1 {
+            out.push_str(&format!("failure_threshold = {}\n", threshold));
+        }
+    }
+    if let Some(mute) = &service.mute_until {
+        if !mute.trim().is_empty() {
+            out.push_str(&format!("mute_until = \"{}\"\n", escape(mute)));
+        }
+    }
     out.push_str(&format!(
         "interval_seconds = {}\n",
         service.interval_seconds.max(5)
@@ -646,6 +656,40 @@ mod tests {
 
     fn sample() -> &'static str {
         "# entete du fichier\n[server]\nport = 8080\n\n[[categories]]\nname = \"Media\"\n\n[[services]]\nname = \"Sonarr\"\nurl = \"http://sonarr.lan/\"\n\n[[services]]\nname = \"Radarr\"\nurl = \"http://radarr.lan/\"\n"
+    }
+
+    #[test]
+    fn les_options_du_seuil_et_de_l_exclusion_sont_ecrites() {
+        let dir = std::env::temp_dir().join(format!("proxydash-cfg-opt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("proxydash.toml");
+        std::fs::write(&path, sample()).unwrap();
+
+        let mut service = ServiceConfig::default();
+        service.name = "Test".to_string();
+        service.failure_threshold = Some(3);
+        service.mute_until = Some("2026-12-31T18:00:00".to_string());
+        upsert(&path, &service).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("failure_threshold = 3"),
+            "le seuil n'est pas ecrit"
+        );
+        assert!(
+            text.contains("mute_until = \"2026-12-31T18:00:00\""),
+            "l'exclusion n'est pas ecrite"
+        );
+        // La relecture retrouve les valeurs.
+        let relu = crate::config::Config::from_file(&path).unwrap();
+        let trouve = relu
+            .services
+            .iter()
+            .find(|service| service.name == "Test")
+            .expect("service absent");
+        assert_eq!(trouve.failure_threshold, Some(3));
+        assert_eq!(trouve.mute_until.as_deref(), Some("2026-12-31T18:00:00"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
