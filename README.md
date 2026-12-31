@@ -11,6 +11,8 @@
 
 Version **1.1.3**, stable.
 
+> The documentation is in English; the dashboard interface is still in French.
+
 Proxydash is a collector's dashboard like Dashy: one tile per application, categories, search, favourites. But written in Rust, the interface is embedded in the executable: no Node.js, no database, no CDN at runtime. On an LXC of your Proxmox, it starts, and that is all. It also supervises the cluster that hosts it: nodes, virtual machines and containers, started and stopped from the same screen, next to your applications.
 
 | | Dashy | Proxydash |
@@ -243,9 +245,10 @@ API token, no access to the cluster, nothing to configure on Proxmox. Fill it
 in if you also want to supervise the cluster that hosts the dashboard and to
 start or stop your VMs from the interface.
 
-The connection is made from the interface, in **Settings > Proxmox**: the
-"Test connection" button checks the credentials, then "Save" writes them into
-the TOML file and applies them immediately, without a restart. Two modes are
+The connection is made from the interface, in **Settings > Proxmox**
+(*Parametres > Proxmox*): the "Test connection" button (*Tester la connexion*)
+checks the credentials, then "Save" (*Enregistrer*) writes them into the TOML
+file and applies them immediately, without a restart. Two modes are
 accepted:
 
 - the **API token**, created on the node with the three commands below;
@@ -388,10 +391,10 @@ on their own: a view designed for a television or a living room screen.
 
 | Shortcut | Action |
 |---|---|
-| `g` then `a` | Applications |
-| `g` then `p` | Proxmox |
+| `g` then `a` | All applications (*Toutes les applications*) |
+| `g` then `p` | Proxmox VE |
 | `g` then `i` | Incidents |
-| `g` then `m` | Management |
+| `g` then `m` | Manage applications (*Gestion des applications*) |
 | `/` | Search |
 | `Cmd/Ctrl + K` | Command palette |
 | `t` | Toggle the theme |

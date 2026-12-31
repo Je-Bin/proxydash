@@ -21,8 +21,8 @@ All notable changes to Proxydash are documented in this file.
 ### Interface
 
 - The machine configuration panel explains a refusal: without an API token it
-  displayed an empty panel. It now states the reason, for example
-  "API token required: enter it in Settings".
+  displayed an empty panel. It now states the reason, for example that the API
+  token is missing.
 - A response that is not JSON no longer breaks the panel, and the
   "Configuration unavailable" message now has a space before its colon.
 
@@ -49,7 +49,7 @@ the interface.
   reads are unauthenticated: the dashboard acted as a relay into the local
   network. Only the origins declared in `proxydash.toml` (`url`, `target`
   or `icon` of an application) are accepted; otherwise
-  `400 application not declared`.
+  the route answers with a **400** error.
 - **Widget secrets no longer leave the server.** The route
   `GET /api/config/services` strips `header` and `auth` from every widget,
   as it already stripped the password, the Home Assistant token and the
@@ -106,7 +106,7 @@ target a different machine.
 - A `name` sent in the request **renames** the application, replacing the
   block of the old name, instead of creating a second one. An empty name does
   not rename anything.
-- An invalid field is refused (`400 invalid field`) instead of writing a
+- An invalid field is refused with a **400** error instead of writing a
   broken file.
 
 ### Configuration file
