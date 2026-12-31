@@ -2,6 +2,24 @@
 
 All notable changes to Proxydash are documented in this file.
 
+## 1.4.1 - 31 December 2026
+
+The interface has tests. The pure functions moved to a library that the browser
+and the tests both read, and the CI runs them on every push.
+
+### Maintenance
+
+- **`static/lib.js`** holds the pure functions of the interface: the escaping
+  of the injected values, the safe addresses and colours, the formats, the
+  sparkline, the availability grid, the effective theme and the payload of the
+  application form.
+- **17 tests** with the runner of node, without any dependency to install:
+  `node --test tests/`. The CI runs them on every push.
+- Two tests watch the structure: the pure functions must not be defined twice,
+  and the library must be loaded before the main script.
+
+The interface itself does not change.
+
 ## 1.4.0 - 31 December 2026
 
 The dashboard now shows the backups: the datastores and the space they still
