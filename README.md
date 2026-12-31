@@ -155,7 +155,12 @@ docker compose up -d
 
 ### systemd
 
+The configuration file and the availability history live in
+`/etc/proxydash`: the directory must belong to the service user, otherwise
+the dashboard cannot save an application nor the history.
+
 ~~~bash
+sudo install -d -o proxydash -g proxydash -m 750 /etc/proxydash
 sudo cp systemd/proxydash.service /etc/systemd/system/
 sudo systemctl enable --now proxydash
 ~~~
