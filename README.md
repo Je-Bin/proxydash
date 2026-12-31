@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.1.0**, stable.
+Version **1.1.1**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -519,7 +519,7 @@ machine. Ne l'utilisez que sur demande explicite.
 | `GET /api/nodes` | noeuds Proxmox |
 | `GET /api/nodes/{node}/journal` | journal systeme d'un noeud |
 | `GET /api/guests` | VM et conteneurs |
-| `GET /api/guests/{kind}/{vmid}/config` | configuration d'une machine |
+| `GET /api/guests/{kind}/{vmid}/config` | configuration d'une machine (jeton requis) |
 | `GET /api/proxmox/status` | etat de la connexion au cluster |
 | `GET /api/health` | sonde de vie du serveur |
 | `GET /api/events` | flux SSE (services, taches, etats) |
@@ -528,7 +528,9 @@ machine. Ne l'utilisez que sur demande explicite.
 | `POST /api/proxmox/connect` | enregistre la connexion au cluster |
 | `POST /mcp` | serveur MCP : pilotage par une IA |
 
-Les lectures sont libres. Toute requete qui modifie l'etat passe par un point
+Les lectures sont libres, a une exception pres : la configuration d'une
+machine peut contenir des secrets (mot de passe cloud-init, cles SSH), elle
+exige donc le jeton. Toute requete qui modifie l'etat passe par un point
 de controle unique : elle est refusee avec un code **401** et le corps
 `{"error": "unauthorized"}` quand le jeton est absent ou faux. Le jeton
 attendu se place dans l'en-tete `X-Api-Token` (un `Authorization: Bearer ...`

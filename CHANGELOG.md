@@ -2,6 +2,17 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.1.1 - 31 decembre 2026
+
+### Securite
+
+- La configuration d'une machine (`GET /api/guests/{kind}/{vmid}/config`)
+  exige de nouveau le jeton d'API. La version 1.1.0 l'avait rendue libre
+  comme les autres lectures, alors qu'une configuration de machine peut
+  contenir des secrets (mot de passe cloud-init, cles SSH). L'interface
+  joint deja le jeton a chaque requete : le panneau de configuration
+  fonctionne sans changement.
+
 ## 1.1.0 - 31 decembre 2026
 
 ### Corrections critiques

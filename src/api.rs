@@ -1084,14 +1084,16 @@ async fn health() -> impl IntoResponse {
 
 /// Configuration d'une machine du cluster.
 ///
-/// C'est une lecture : elle suit la regle des autres routes de lecture, que
-/// le tableau de bord affiche deja sans jeton. Elle exigeait un jeton, ce
-/// qui rendait le panneau de configuration inutilisable depuis l'interface
-/// pour qui n'en saisit pas un.
+/// Elle exige le jeton d'API, comme les ecritures : une configuration de
+/// machine peut contenir des secrets (mot de passe cloud-init, cles SSH).
+/// L'interface joint le jeton a chaque requete, le panneau de configuration
+/// fonctionne donc sans changement.
 async fn guest_config(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((kind, vmid)): Path<(String, u64)>,
 ) -> Result<Json<Value>, AppError> {
+    authorize(&state, &headers).await?;
     let kind = kind.to_lowercase();
     if kind != "qemu" && kind != "lxc" {
         return Err(AppError::BadRequest("unknown guest type".to_string()));
