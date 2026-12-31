@@ -14,6 +14,11 @@
  * Ce n'est pas un navigateur : ni mise en page, ni cascade CSS, ni
  * chargement de ressources. L'interface est verifiee par son
  * comportement, pas par son rendu.
+ *
+ * Attention : deux elements du DOM ne doivent jamais etre compares avec
+ * assert.strictEqual. Node compare alors leur structure pour construire
+ * son message, et le diff de deux arbres ne se termine jamais : utilisez
+ * assert.ok(a === b, "message").
  */
 
 const vm = require('node:vm');
@@ -802,13 +807,23 @@ function creerStockage() {
 
 /* ---------------- minuteries ---------------- */
 
-function creerMinuteries() {
+function creerMinuteries(erreurs) {
   const liste = [];
   let compteur = 0;
+  /* Une minuterie qui leve une exception doit la laisser voir : elle est
+     notee puis relancee, pour que le test echoue sur la vraie cause. */
+  const envelopper = (fonction) => (...args) => {
+    try {
+      return fonction(...args);
+    } catch (err) {
+      erreurs.push(err && err.message ? err.message : String(err));
+      throw err;
+    }
+  };
   const inscrire = (fonction, delai, type) => {
     const entree = {
       id: (compteur += 1),
-      fn: fonction,
+      fn: envelopper(fonction),
       delai: delai,
       type: type,
       annule: false,
@@ -839,7 +854,8 @@ function creerPage(html, options) {
   const document_ = new Document();
   document_.charger(html);
 
-  const minuteries = creerMinuteries();
+  const erreurs = [];
+  const minuteries = creerMinuteries(erreurs);
   const sandbox = {};
   vm.createContext(sandbox);
 
@@ -883,13 +899,22 @@ function creerPage(html, options) {
   if (opts.confirm) sandbox.confirm = opts.confirm;
   document_.defaultView = sandbox;
 
-  const executer = (source, nom) =>
-    vm.runInContext(source, sandbox, { filename: nom || 'script.js' });
+  /* Une erreur de l interface doit etre notee et relancee : le test
+     echoue sur la vraie cause, et la page garde la trace. */
+  const executer = (source, nom) => {
+    try {
+      return vm.runInContext(source, sandbox, { filename: nom || 'script.js' });
+    } catch (err) {
+      erreurs.push(err && err.message ? err.message : String(err));
+      throw err;
+    }
+  };
 
   return {
     window: sandbox,
     document: document_,
     minuteries: minuteries,
+    erreurs: erreurs,
     executer: executer,
   };
 }

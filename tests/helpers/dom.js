@@ -18,6 +18,18 @@ const minidom = require('./minidom.js');
 
 const racine = path.join(__dirname, '..', '..');
 
+/* Les pages ouvertes. Une promesse rejetee hors du chemin d un test (un
+   gestionnaire d evenement asynchrone) doit etre notee : le runner de
+   node echoue deja le test, la page garde la trace. */
+const PAGES_ACTIVES = new Set();
+
+process.on('unhandledRejection', (raison) => {
+  const message = raison && raison.message ? raison.message : String(raison);
+  for (const page of PAGES_ACTIVES) {
+    page.erreurs.push('promesse rejetee : ' + message);
+  }
+});
+
 /* ---------------- donnees fictives ---------------- */
 
 function service(overrides) {
@@ -312,6 +324,8 @@ function creerPageMini(html, opts, etat, fetchSimule, ouvrir, confirmer) {
     page.window.localStorage.setItem('proxydash.settings', JSON.stringify(opts.settings));
   }
   etat.minuteries = page.minuteries.liste;
+  etat.erreurs = page.erreurs;
+  PAGES_ACTIVES.add(page);
   for (const fichier of ['lib.js', 'app.js']) {
     const source = fs.readFileSync(path.join(racine, 'static', fichier), 'utf8');
     page.executer(source, fichier);
@@ -319,7 +333,9 @@ function creerPageMini(html, opts, etat, fetchSimule, ouvrir, confirmer) {
   return {
     window: page.window,
     document: page.document,
-    fermer: () => {},
+    fermer: () => {
+      PAGES_ACTIVES.delete(page);
+    },
   };
 }
 

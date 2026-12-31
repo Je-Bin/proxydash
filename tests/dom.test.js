@@ -31,6 +31,7 @@ async function pret(harnais) {
 
 /* ---------------- socle ---------------- */
 
+
 test('le tableau de bord rend les tuiles et le menu', async (t) => {
   const harnais = await pret(page(t));
   const { document } = harnais;

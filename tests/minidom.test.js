@@ -171,6 +171,13 @@ test('le contexte isole expose le navigateur sans le reste', () => {
   assert.strictEqual('EventSource' in window, false);
 });
 
+test('une erreur de la page est notee', () => {
+  const page = minidom.creerPage('<html><body></body></html>', {});
+  assert.throws(() => page.executer('throw new Error("casse");', 'casse.js'));
+  assert.strictEqual(page.erreurs.length, 1);
+  assert.ok(page.erreurs[0].includes('casse'), 'l erreur est notee');
+});
+
 test('les minuteries sont enregistrees', () => {
   const { window, minuteries } = page();
   window.setTimeout(() => {}, 500);
