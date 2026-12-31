@@ -174,10 +174,24 @@ function servicesParDefaut() {
 /* ---------------- serveur simule ---------------- */
 
 function normaliser(reponse) {
-  if (!reponse) return { statut: 200, corps: {} };
+  if (!reponse) return { statut: 200, corps: {}, differe: false };
   return {
     statut: reponse.statut === undefined ? 200 : reponse.statut,
     corps: reponse.corps === undefined ? {} : reponse.corps,
+    /* differe : la reponse attend que le test la declenche (une reponse
+       tardive, par exemple). */
+    differe: reponse.differe === true,
+  };
+}
+
+/* Une reponse qui ressemble a celle du serveur. */
+function fauxReponse(statut, corps) {
+  return {
+    ok: statut >= 200 && statut < 300,
+    status: statut,
+    json: () => Promise.resolve(structuredClone(corps)),
+    text: () =>
+      Promise.resolve(typeof corps === 'string' ? corps : JSON.stringify(corps)),
   };
 }
 
@@ -214,6 +228,8 @@ function creerDom(options) {
     ouvertures: [],
     confirmations: [],
     erreurs: [],
+    /* reponses en attente de declenchement par le test */
+    enAttente: [],
   };
 
   const html = fs.readFileSync(path.join(racine, 'static', 'index.html'), 'utf8');
@@ -271,15 +287,17 @@ function creerDom(options) {
         };
         etat.requetes.push(entree);
         const reponse = reponsePour(entree, opts.reponses);
-        return Promise.resolve({
-          ok: reponse.statut >= 200 && reponse.statut < 300,
-          status: reponse.statut,
-          json: () => Promise.resolve(structuredClone(reponse.corps)),
-          text: () =>
-            Promise.resolve(
-              typeof reponse.corps === 'string' ? reponse.corps : JSON.stringify(reponse.corps),
-            ),
-        });
+        if (reponse.differe) {
+          return new Promise((resolve) => {
+            etat.enAttente.push({
+              url: entree.url,
+              chemin: entree.chemin,
+              corps: reponse.corps,
+              resoudre: () => resolve(fauxReponse(reponse.statut, reponse.corps)),
+            });
+          });
+        }
+        return Promise.resolve(fauxReponse(reponse.statut, reponse.corps));
       };
     },
   });
@@ -322,6 +340,8 @@ function creerDom(options) {
           entree.type === 'interval' && !entree.annule && entree.delai !== DELAI_THEME,
       ),
     attendre: attendre,
+    /* laisse passer les promesse en cours */
+    tick: () => new Promise((resolve) => setImmediate(resolve)),
     fermer: () => window.close(),
   };
 }

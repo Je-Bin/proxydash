@@ -1,7 +1,9 @@
-/* Tests de l'interface.
+/* Tests de l'interface : les fonctions pures.
  *
- * Le runner est celui de node : aucune dependance a ajouter.
- *   node --test tests/
+ * Le runner est celui de node, sans aucune dependance a installer.
+ * Les tests de comportement (tests/dom.test.js) utilisent jsdom : c est une
+ * dependance de developpement, installee par npm ci.
+ *   node --test tests/*.test.js
  */
 'use strict';
 

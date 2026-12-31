@@ -10,16 +10,17 @@ code.
 
 ### Maintenance
 
-- **23 DOM tests** in `tests/dom.test.js`: the page of `static/index.html`
+- **24 DOM tests** in `tests/dom.test.js`: the page of `static/index.html`
   is built, `lib.js` and `app.js` run in it as they do in the browser, the
   server is replaced by prepared answers and the timers are recorded.
 - **The behaviours now covered**: the drawer opens, closes with Escape and
-  gives the focus back; the palette filters, navigates and opens the
-  application; Escape in the palette does not close the drawer behind it; the
-  polling follows the cadence of the server or the setting, restarts after a
-  failure and does not pile up; the management view lists the applications,
-  the form opens filled, the save sends only the displayed fields, and a
-  deletion asks for confirmation.
+  gives the focus back, and a late answer never overwrites a more recent
+  drawer; the palette filters, navigates and opens the application; Escape in
+  the palette does not close the drawer behind it; the polling follows the
+  cadence of the server or the setting, restarts after a failure and does not
+  pile up; the management view lists the applications, the form opens filled,
+  the save sends only the displayed fields, and a deletion asks for
+  confirmation.
 - **jsdom** is a development dependency, pinned, installed by `npm ci`. It
   never enters the Rust binary, nor the files served to the browser.
 - The CI installs the dependency and runs the DOM tests next to the pure

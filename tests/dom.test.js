@@ -126,6 +126,53 @@ test('la disponibilite sur trente jours se charge a la demande', async (t) => {
   );
 });
 
+test('une reponse tardive n ecrase pas le tiroir plus recent', async (t) => {
+  const harnais = page(t, {
+    reponses: {
+      /* la reponse du premier service arrive tard : elle ne doit pas
+         ecraser le tiroir ouvert apres lui. */
+      '/api/services/Nextcloud/heatmap': { differe: true, corps: { grid: [[1, 1]] } },
+      '/api/services/Radarr/heatmap': { corps: { grid: [[1, 0.5]] } },
+    },
+  });
+  await pret(harnais);
+  const { document, window } = harnais;
+
+  cliquer(window, document.querySelector('[data-info="Nextcloud"]'));
+  await harnais.attendre(
+    () => document.querySelector('#drawer').classList.contains('open'),
+    'le tiroir ne s est pas ouvert',
+  );
+  await harnais.attendre(
+    () => harnais.etat.enAttente.length >= 2,
+    'les heatmaps du premier service ne sont pas en attente',
+  );
+
+  cliquer(window, document.querySelector('[data-info="Radarr"]'));
+  await harnais.attendre(
+    () => document.querySelector('#drawer-title').textContent === 'Radarr',
+    'le second tiroir ne s est pas ouvert',
+  );
+  await harnais.attendre(
+    () => document.querySelector('#drawer-heat-24h').innerHTML.includes('heat-row'),
+    'la grille du second tiroir est absente',
+  );
+
+  /* la premiere reponse arrive enfin, trop tard */
+  for (const entree of harnais.etat.enAttente) entree.resoudre();
+  await harnais.tick();
+  await harnais.tick();
+
+  assert.strictEqual(document.querySelector('#drawer-title').textContent, 'Radarr');
+  const grille = document.querySelector('#drawer-heat-24h').innerHTML;
+  assert.strictEqual(
+    (grille.match(/<span class="heat-cell ko">/g) || []).length,
+    1,
+    'la grille du second tiroir doit rester en place',
+  );
+  assert.strictEqual((grille.match(/<span class="heat-cell ok">/g) || []).length, 1);
+});
+
 /* ---------------- palette ---------------- */
 
 test('la palette s ouvre et liste services, machines et noeuds', async (t) => {
