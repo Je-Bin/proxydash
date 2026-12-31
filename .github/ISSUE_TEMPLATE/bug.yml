@@ -1,17 +1,17 @@
-name: Rapport de bug
-description: Signaler un probleme
+name: Bug report
+description: Report a problem
 title: "[Bug] "
 labels: ["bug"]
 body:
   - type: textarea
     id: quoi
     attributes:
-      label: Que fait le tableau de bord ?
-      placeholder: Description du probleme
+      label: What does the dashboard do?
+      placeholder: Description of the problem
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Version et OS
-      description: Version de Proxydash, systeme et version du noyau
+      label: Version and OS
+      description: Proxydash version, system and kernel version
