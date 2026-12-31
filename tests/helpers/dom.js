@@ -142,7 +142,21 @@ function vueParDefaut() {
       }),
     ],
     storage: [],
-    tasks: [],
+    /* l API renvoie le type de la tache dans "type" : le front doit le
+       lire la, sinon la colonne reste vide. */
+    tasks: [
+      {
+        type: 'vzdump',
+        id: '118',
+        node: 'noeud-a',
+        user: 'root@pam',
+        status: 'OK',
+        starttime: 1798700000,
+        endtime: 1798700020,
+        vmid: 118,
+        upid: 'UPID:noeud-a:000FB59A:019BE7C7:6B35DA4C:vzdump:118:root@pam:',
+      },
+    ],
     totals: {
       containers: 1,
       cpu: 0.1,

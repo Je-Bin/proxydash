@@ -802,7 +802,7 @@
             const duration = task.endtime ? task.endtime - task.starttime : 0;
             return `
               <div class="task">
-                <span class="kind">${escapeHtml(task.kind)}</span>
+                <span class="kind">${escapeHtml(task.type || '')}</span>
                 <div>
                   <div>${escapeHtml(task.id || 'system')}</div>
                   <div class="who">${escapeHtml(task.node)} · ${escapeHtml(task.user)}</div>

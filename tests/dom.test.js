@@ -180,6 +180,22 @@ test('une reponse tardive n ecrase pas le tiroir plus recent', async (t) => {
   assert.strictEqual((grille.match(/<span class="heat-cell ok">/g) || []).length, 1);
 });
 
+test('la vue Proxmox montre le type des taches', async (t) => {
+  const harnais = await pret(page(t));
+  const { document, window } = harnais;
+
+  cliquer(window, document.querySelector('#nav [data-nav="proxmox"]'));
+  await harnais.attendre(
+    () => document.querySelectorAll('#tasks-list .task').length > 0,
+    'la liste des taches est vide',
+  );
+
+  const tache = document.querySelector('#tasks-list .task');
+  assert.strictEqual(tache.querySelector('.kind').textContent, 'vzdump');
+  assert.ok(tache.textContent.includes('noeud-a'), 'le noeud est affiche');
+  assert.ok(tache.textContent.includes('root@pam'), 'l utilisateur est affiche');
+});
+
 /* ---------------- palette ---------------- */
 
 test('la palette s ouvre et liste services, machines et noeuds', async (t) => {

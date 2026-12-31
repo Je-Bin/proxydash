@@ -2,6 +2,27 @@
 
 All notable changes to Proxydash are documented in this file.
 
+## 1.4.4 - 31 December 2026
+
+The interface has been checked in a real browser. One defect was found: the
+type of the recent Proxmox tasks stayed empty.
+
+### Fixes
+
+- **The type of a task is displayed again.** The API names it `type`; the
+  interface read `kind`, which does not exist: the badge on the left of each
+  task of the "Recent tasks" card was blank.
+- A test watches it: the Proxmox view must show the type, the node and the
+  user of a task.
+
+### Verification
+
+The whole interface was walked through in a browser: the applications view
+(grid and list), the service drawer with its availability grids, the
+command palette, the settings, the Proxmox view, the backups, the
+availability report, the incidents, the management of the applications, and
+the kiosk and status pages. No error in the console, no failed request.
+
 ## 1.4.3 - 31 December 2026
 
 The DOM tests no longer need a dependency. The harness that runs the
