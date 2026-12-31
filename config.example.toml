@@ -208,6 +208,17 @@ description = "Tableaux de bord"
 check = "http"
 target = "http://grafana.lan:3000/api/health"
 
+# Serveur de sauvegardes Proxmox Backup Server (optionnel).
+# Un jeton d'API suffit : il ne faut aucun droit d'ecriture sur le
+# datastore. La vue Sauvegardes montre alors, pour chaque machine, sa
+# derniere sauvegarde.
+# [pbs]
+# endpoint = "https://192.168.1.17:8007"
+# token_id = "proxydash@pbs!dashboard"
+# secret = "le-secret-du-jeton"
+# datastore = "pbs"
+# verify_tls = false
+
 # Un simple point de controle, sans tuile : visible dans Surveillance.
 [[checks]]
 name = "Passerelle"

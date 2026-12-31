@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/nodes", get(nodes_endpoint))
         .route("/api/proxmox/status", get(proxmox_status))
+        .route("/api/backups", get(backups_endpoint))
         .route("/api/proxmox/test", post(proxmox_test))
         .route("/api/proxmox/connect", post(proxmox_connect))
         .route("/api/services/{name}/heatmap", get(service_heatmap))
@@ -624,6 +625,145 @@ async fn import_config(
     crate::configedit::write_config(&path, &text).map_err(AppError::Internal)?;
     reload_config(&state).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Etat des sauvegardes.
+///
+/// Deux sources : le cluster donne l'espace des datastores et les dernieres
+/// executions de sauvegarde ; le serveur de sauvegardes lui-meme donne la
+/// derniere sauvegarde de chaque machine, quand un jeton est configure.
+async fn backups_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let config = { state.config.read().await.clone() };
+
+    // Les datastores de sauvegarde, et l'espace qui leur reste.
+    // Un stockage est vu depuis chaque noeud : il ne doit apparaitre qu'une fois.
+    let mut vus: Vec<String> = Vec::new();
+    let datastores: Vec<Value> = state
+        .backend()
+        .storage()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| {
+            entry.kind == "pbs"
+                || entry
+                    .content
+                    .as_deref()
+                    .unwrap_or_default()
+                    .split(',')
+                    .any(|kind| kind.trim() == "backup")
+        })
+        .filter(|entry| {
+            if vus.contains(&entry.storage) {
+                return false;
+            }
+            vus.push(entry.storage.clone());
+            true
+        })
+        .map(|entry| {
+            json!({
+                "storage": entry.storage,
+                "type": entry.kind,
+                "node": entry.node,
+                "total": entry.total,
+                "used": entry.used,
+                "avail": entry.avail,
+                "status": entry.status,
+            })
+        })
+        .collect();
+
+    // Les dernieres executions de sauvegarde, sur tous les noeuds.
+    let mut runs: Vec<Value> = Vec::new();
+    if let Ok(nodes) = state.backend().nodes().await {
+        for node in nodes {
+            let Some(name) = node.node.clone() else {
+                continue;
+            };
+            let Ok(tasks) = state.backend().tasks(&name, 200).await else {
+                continue;
+            };
+            for task in tasks {
+                if task.kind != "vzdump" {
+                    continue;
+                }
+                runs.push(json!({
+                    "node": task.node,
+                    "status": task.status,
+                    "starttime": task.starttime,
+                    "endtime": task.endtime,
+                    "duration": task
+                        .endtime
+                        .map(|end| end.saturating_sub(task.starttime)),
+                    "upid": task.upid,
+                }));
+            }
+        }
+    }
+    runs.sort_by_key(|run| {
+        run.get("starttime")
+            .and_then(|value| value.as_u64())
+            .unwrap_or_default()
+    });
+    runs.reverse();
+    runs.truncate(40);
+
+    // Le serveur de sauvegardes : la derniere sauvegarde de chaque machine.
+    let mut machines: Vec<Value> = Vec::new();
+    let mut pbs_datastores: Vec<Value> = Vec::new();
+    let mut pbs_error: Option<String> = None;
+    let mut pbs_configured = false;
+    if crate::pbs::PbsClient::is_configured(&config.pbs) {
+        pbs_configured = true;
+        let datastore = if config.pbs.datastore.trim().is_empty() {
+            "pbs"
+        } else {
+            config.pbs.datastore.trim()
+        };
+        match crate::pbs::PbsClient::new(&config.pbs) {
+            Ok(client) => match client.summary(datastore).await {
+                Ok(resume) => {
+                    for entrepot in &resume.datastores {
+                        pbs_datastores.push(json!({
+                            "storeid": entrepot.storeid,
+                            "name": entrepot.name,
+                            "total": entrepot.total,
+                            "used": entrepot.used,
+                            "available": entrepot.available,
+                        }));
+                    }
+                    // Chaque machine du cluster, avec ou sans sauvegarde :
+                    // c'est la couverture qui compte.
+                    let guests = state.backend().guests().await.unwrap_or_default();
+                    for guest in &guests {
+                        let couverture = resume.machine(guest.vmid as u32);
+                        machines.push(json!({
+                            "vmid": guest.vmid,
+                            "name": guest.name,
+                            "kind": guest.kind,
+                            "snapshots": couverture.map(|m| m.snapshots).unwrap_or(0),
+                            "last": couverture.map(|m| m.last).unwrap_or(0),
+                            "size": couverture.map(|m| m.size).unwrap_or(0),
+                            "snapshot": couverture.map(|m| m.name.clone()).unwrap_or_default(),
+                        }));
+                    }
+                }
+                Err(failure) => pbs_error = Some(failure),
+            },
+            Err(failure) => pbs_error = Some(failure),
+        }
+    }
+
+    Ok(Json(json!({
+        "datastores": datastores,
+        "runs": runs,
+        "machines": machines,
+        "pbs": {
+            "configured": pbs_configured,
+            "error": pbs_error,
+            "datastores": pbs_datastores,
+        },
+    })))
 }
 
 /// Reload the configuration file after an edit.

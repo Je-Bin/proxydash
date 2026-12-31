@@ -378,6 +378,7 @@
     );
     if (down) items.push(navItem('problems', '⚠', 'Problemes', down, 'ko'));
     items.push(navItem('report', '📈', 'Rapport de disponibilite', services.length));
+    items.push(navItem('backups', '💾', 'Sauvegardes', totals.guests || 0));
     if (state.configWritable) {
       items.push(navItem('manage', '⚙', 'Gestion des applications', services.length));
     }
@@ -1021,9 +1022,11 @@
     $('#view-incidents').hidden = view !== 'incidents';
     $('#view-manage').hidden = view !== 'manage';
     $('#view-report').hidden = view !== 'report';
+    $('#view-backups').hidden = view !== 'backups';
     if (view === 'incidents') loadIncidents();
     if (view === 'manage') loadManage();
     if (view === 'report') loadReport();
+    if (view === 'backups') loadBackups();
     render();
   }
 
@@ -1785,6 +1788,8 @@
           switchView('manage');
         } else if (id === 'report') {
           switchView('report');
+        } else if (id === 'backups') {
+          switchView('backups');
         } else {
           switchView('apps', id);
         }
@@ -2330,6 +2335,105 @@
     } catch (err) {
       toast('ko', 'Import impossible', err.message);
     }
+  }
+
+  /* ---------------- sauvegardes ---------------- */
+
+  async function loadBackups() {
+    const holder = $('#backups-body');
+    if (!holder) return;
+    try {
+      const response = await apiFetch('/api/backups');
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const payload = await response.json();
+      renderBackups(payload);
+    } catch (err) {
+      $('#backups-sub').textContent = 'lecture impossible';
+      holder.innerHTML =
+        '<p class="hint">Sauvegardes indisponibles : ' + escapeHtml(err.message) + '</p>';
+    }
+  }
+
+  function renderBackups(payload) {
+    const holder = $('#backups-body');
+    const datastores = payload.datastores || [];
+    const machines = payload.machines || [];
+    const runs = payload.runs || [];
+    const pbs = payload.pbs || {};
+
+    /* Les datastores et l'espace qui leur reste. */
+    const stockages = datastores
+      .map(
+        (store) =>
+          '<div class="backup-store">' +
+          '<div class="backup-store-head"><h4>' + escapeHtml(store.storage) + '</h4>' +
+          '<span>' + escapeHtml(store.type || '') + '</span></div>' +
+          '<div class="bar"><i style="width:' +
+          Math.min(100, Math.round(((store.used || 0) / Math.max(1, store.total || 1)) * 100)) +
+          '%"></i></div>' +
+          '<p>' + fmtBytes(store.used || 0) + ' utilises sur ' + fmtBytes(store.total || 0) +
+          ' · ' + fmtBytes(store.avail || 0) + ' libres</p></div>',
+      )
+      .join('');
+
+    /* La couverture : une ligne par machine, les plus anciennes d'abord. */
+    const couvertures = machines
+      .slice()
+      .sort((a, b) => (a.last || 0) - (b.last || 0))
+      .map((machine) => {
+        const age = machine.last ? fmtAgo(machine.last) : 'jamais';
+        const cls = !machine.last
+          ? ' vide'
+          : Date.now() / 1000 - machine.last > 8 * 86400
+            ? ' vieux'
+            : '';
+        return (
+          '<div class="backup-row' + cls + '">' +
+          '<div><h4>' + escapeHtml(machine.name || 'LXC ' + machine.vmid) + '</h4>' +
+          '<p>machine ' + machine.vmid + ' · ' + escapeHtml(machine.kind || '') + '</p></div>' +
+          '<div><b>' + age + '</b><p>' + machine.snapshots + ' sauvegarde(s) · ' +
+          fmtBytes(machine.size || 0) + '</p></div>' +
+          '</div>'
+        );
+      })
+      .join('');
+
+    /* Les dernieres executions. */
+    const executions = runs
+      .map(
+        (run) =>
+          '<div class="backup-row' + (run.status === 'OK' ? '' : ' vide') + '">' +
+          '<div><h4>' + escapeHtml(run.node || '') + '</h4>' +
+          '<p>' + fmtAgo(run.starttime) + ' · ' + (run.duration || 0) + ' s</p></div>' +
+          '<div><b>' + escapeHtml(run.status || '') + '</b></div>' +
+          '</div>',
+      )
+      .join('');
+
+    let avertissement = '';
+    if (pbs.error) {
+      avertissement =
+        '<p class="alert critical">Serveur de sauvegardes illisible : ' +
+        escapeHtml(pbs.error) +
+        '</p>';
+    } else if (!pbs.configured) {
+      avertissement =
+        '<p class="hint">Pour la couverture machine par machine, ajoutez une section ' +
+        '<b>[pbs]</b> au fichier de configuration (endpoint, token_id, secret).</p>';
+    }
+
+    $('#backups-sub').textContent =
+      datastores.length + ' datastore(s) · ' + machines.length + ' machine(s)';
+
+    holder.innerHTML =
+      avertissement +
+      (stockages ? '<h3 class="drawer-sub">Datastores</h3>' + stockages : '') +
+      (couvertures
+        ? '<h3 class="drawer-sub">Couverture par machine</h3>' + couvertures
+        : '') +
+      (executions
+        ? '<h3 class="drawer-sub">Dernieres executions</h3>' + executions
+        : '');
   }
 
   /* ---------------- heatmap ---------------- */

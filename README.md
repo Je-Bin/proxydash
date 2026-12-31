@@ -399,6 +399,29 @@ without opening the file. Every write rewrites only the concerned block of
 the TOML: the comments, the other sections and the formatting stay intact.
 The configuration is reloaded immediately, without a restart.
 
+## Backups
+
+A **Backups** view shows what the cluster and the backup server know:
+
+- the backup datastores and the space they still have, with a bar;
+- the recent backup runs, with their status and their duration;
+- with a **PBS** section in the configuration, the last backup of every
+  machine, its age and its number of snapshots -- the coverage check, done
+  by the dashboard instead of by hand.
+
+The backup server is the only source that knows when each machine was last
+backed up: the cluster API exposes neither the snapshots nor, since
+Proxmox VE 9.3, the backup jobs. A read only API token is enough:
+
+~~~toml
+[pbs]
+endpoint = "https://192.168.1.17:8007"
+token_id = "proxydash@pbs!dashboard"
+secret = "the-token-secret"
+datastore = "pbs"
+verify_tls = false
+~~~
+
 ## Incidents and availability
 
 Each service going from *online* to *offline* opens an incident, timestamped
@@ -612,6 +635,7 @@ Use it only on explicit request.
 | `GET /api/guests` | VMs and containers |
 | `GET /api/guests/{kind}/{vmid}/config` | configuration of a machine (token required) |
 | `GET /api/proxmox/status` | state of the cluster connection |
+| `GET /api/backups` | datastores, backup runs and, with a PBS token, the last backup of each machine |
 | `GET /api/health` | server liveness probe |
 | `GET /api/events` | SSE stream (services, tasks, states) |
 | `POST /api/guests/{kind}/{vmid}/{action}` | start / stop / restart |

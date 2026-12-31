@@ -67,6 +67,9 @@ pub struct Config {
     /// Webhook used to send the notifications.
     #[serde(default)]
     pub notify: crate::notify::NotifyConfig,
+    /// Proxmox Backup Server, read to know the last backup of each machine.
+    #[serde(default)]
+    pub pbs: PbsConfig,
     /// Presentation of the categories: icon and color.
     #[serde(default)]
     pub categories: Vec<CategoryConfig>,
@@ -93,6 +96,30 @@ pub struct ServerConfig {
     /// Optional HTTP basic authentication for the whole dashboard.
     #[serde(default)]
     pub basic_auth: Option<BasicAuth>,
+}
+
+/// Server de sauvegardes Proxmox Backup Server.
+///
+/// Le serveur est la seule source qui dise, pour chaque machine, quand sa
+/// derniere sauvegarde a ete faite. Un jeton d'API suffit : il ne faut
+/// aucun droit d'ecriture.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct PbsConfig {
+    /// Adresse du serveur, par exemple "https://192.168.1.17:8007".
+    #[serde(default)]
+    pub endpoint: String,
+    /// Identifiant du jeton, par exemple "proxydash@pbs!dashboard".
+    #[serde(default)]
+    pub token_id: String,
+    /// Secret du jeton.
+    #[serde(default)]
+    pub secret: String,
+    /// Datastore a lire, "pbs" par defaut.
+    #[serde(default)]
+    pub datastore: String,
+    /// Verifier le certificat TLS. Faux pour un certificat auto-signe.
+    #[serde(default)]
+    pub verify_tls: Option<bool>,
 }
 
 impl Default for ServerConfig {

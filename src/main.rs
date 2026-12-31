@@ -8,6 +8,7 @@ mod icon;
 mod mcp;
 mod metrics;
 mod notify;
+mod pbs;
 mod proxmox;
 mod services;
 mod state;
