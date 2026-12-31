@@ -181,7 +181,9 @@ pub async fn send(
     }
 
     let url = webhook_url(config);
-    let mut request = client.post(&url).json(&build(config, service, status, title, message));
+    let mut request = client
+        .post(&url)
+        .json(&build(config, service, status, title, message));
     if let Some(header) = &config.header {
         if let Some((name, value)) = header.split_once(':') {
             request = request.header(name.trim(), value.trim());
@@ -299,7 +301,8 @@ mod tests {
             template: "ntfy".to_string(),
             ..NotifyConfig::default()
         };
-        let body = serde_json::to_value(build(&config, "Sonarr", "down", "titre", "message")).unwrap();
+        let body =
+            serde_json::to_value(build(&config, "Sonarr", "down", "titre", "message")).unwrap();
         assert!(body.get("topic").is_none());
         assert_eq!(body["priority"], 5);
         assert_eq!(body["title"], "titre");
@@ -311,21 +314,24 @@ mod tests {
             template: "slack".to_string(),
             ..NotifyConfig::default()
         };
-        let body = serde_json::to_value(build(&slack, "Sonarr", "down", "titre", "message")).unwrap();
+        let body =
+            serde_json::to_value(build(&slack, "Sonarr", "down", "titre", "message")).unwrap();
         assert!(body["text"].as_str().unwrap().contains("titre"));
 
         let discord = NotifyConfig {
             template: "discord".to_string(),
             ..NotifyConfig::default()
         };
-        let body = serde_json::to_value(build(&discord, "Sonarr", "up", "titre", "message")).unwrap();
+        let body =
+            serde_json::to_value(build(&discord, "Sonarr", "up", "titre", "message")).unwrap();
         assert!(body["content"].as_str().unwrap().contains("titre"));
 
         let gotify = NotifyConfig {
             template: "gotify".to_string(),
             ..NotifyConfig::default()
         };
-        let body = serde_json::to_value(build(&gotify, "Sonarr", "up", "titre", "message")).unwrap();
+        let body =
+            serde_json::to_value(build(&gotify, "Sonarr", "up", "titre", "message")).unwrap();
         assert_eq!(body["priority"], 3);
         assert_eq!(body["message"], "message");
     }
@@ -337,7 +343,11 @@ mod tests {
             ..NotifyConfig::default()
         };
         let message = "x".repeat(5000);
-        let body = serde_json::to_value(build(&config, "Sonarr", "down", "titre", &message)).unwrap();
-        assert_eq!(body["content"].as_str().unwrap().chars().count(), MAX_MESSAGE_CHARS);
+        let body =
+            serde_json::to_value(build(&config, "Sonarr", "down", "titre", &message)).unwrap();
+        assert_eq!(
+            body["content"].as_str().unwrap().chars().count(),
+            MAX_MESSAGE_CHARS
+        );
     }
 }

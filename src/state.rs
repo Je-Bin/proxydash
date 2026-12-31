@@ -532,9 +532,9 @@ impl AppState {
                 lines.push("Aucune panne.".to_string());
             } else {
                 for incident in &recent {
-                    let duration = incident.duration.unwrap_or_else(|| {
-                        chrono::Local::now().timestamp() - incident.start
-                    });
+                    let duration = incident
+                        .duration
+                        .unwrap_or_else(|| chrono::Local::now().timestamp() - incident.start);
                     lines.push(format!(
                         "{} : hors ligne pendant {}",
                         incident.service,
@@ -702,10 +702,7 @@ mod tests {
             name: nom.to_string(),
             ..Default::default()
         });
-        AppState::new(
-            Arc::new(config),
-            crate::proxmox::Backend::unavailable(),
-        )
+        AppState::new(Arc::new(config), crate::proxmox::Backend::unavailable())
     }
 
     #[tokio::test]

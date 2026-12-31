@@ -59,9 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             })?
         };
 
-        let services = dashy::convert(&document).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, e)
-        })?;
+        let services = dashy::convert(&document)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let config = dashy::to_config(&services);
         let destination = cli
             .output
@@ -158,7 +157,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // systemd ou Docker se retrouverait a tue dans l'urgence.
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, app)
-        .with_graceful_shutdown(async move { let _ = stop_rx.await; })
+        .with_graceful_shutdown(async move {
+            let _ = stop_rx.await;
+        })
         .into_future();
     tokio::pin!(server);
     tokio::select! {
@@ -180,7 +181,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
-
 
 /// Command line options.
 #[derive(Debug, Default)]

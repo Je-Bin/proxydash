@@ -107,11 +107,15 @@ impl ProxmoxClient {
             .build()
             .map_err(|e| AppError::Config(format!("cannot build http client: {e}")))?;
 
-        let auth = if !credentials.token_id.trim().is_empty() && !credentials.secret.trim().is_empty() {
-            format!("PVEAPIToken={}={}", credentials.token_id, credentials.secret)
-        } else {
-            String::new()
-        };
+        let auth =
+            if !credentials.token_id.trim().is_empty() && !credentials.secret.trim().is_empty() {
+                format!(
+                    "PVEAPIToken={}={}",
+                    credentials.token_id, credentials.secret
+                )
+            } else {
+                String::new()
+            };
 
         Ok(Self {
             http,
@@ -257,7 +261,9 @@ impl ProxmoxClient {
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             let body: String = body.chars().take(300).collect();
-            return Err(AppError::Proxmox(format!("{path} returned {status}: {body}")));
+            return Err(AppError::Proxmox(format!(
+                "{path} returned {status}: {body}"
+            )));
         }
 
         let payload: serde_json::Value = response
@@ -281,7 +287,9 @@ impl ProxmoxClient {
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             let body: String = body.chars().take(300).collect();
-            return Err(AppError::Proxmox(format!("{path} returned {status}: {body}")));
+            return Err(AppError::Proxmox(format!(
+                "{path} returned {status}: {body}"
+            )));
         }
         Ok(())
     }

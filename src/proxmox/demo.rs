@@ -2,7 +2,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use super::types::{ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, StorageEntry, Task};
+use super::types::{
+    ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, StorageEntry, Task,
+};
 
 const NODE_NAMES: [&str; 3] = ["pve-01", "pve-02", "pve-03"];
 
@@ -50,9 +52,17 @@ impl DemoCluster {
                 status: Some("online".to_string()),
                 cpu: Some(0.05 + 0.28 * wave(t, 90 + i as u64 * 17, i as f64)),
                 maxcpu: Some(16),
-                mem: Some(((6.0 + 3.0 * wave(t, 130 + i as u64 * 9, 1.7 + i as f64)) * 1024.0 * 1024.0 * 1024.0) as u64),
+                mem: Some(
+                    ((6.0 + 3.0 * wave(t, 130 + i as u64 * 9, 1.7 + i as f64))
+                        * 1024.0
+                        * 1024.0
+                        * 1024.0) as u64,
+                ),
                 maxmem: Some(64 * 1024 * 1024 * 1024),
-                disk: Some(((120.0 + 40.0 * wave(t, 300, 0.4 + i as f64)) * 1024.0 * 1024.0 * 1024.0) as u64),
+                disk: Some(
+                    ((120.0 + 40.0 * wave(t, 300, 0.4 + i as f64)) * 1024.0 * 1024.0 * 1024.0)
+                        as u64,
+                ),
                 maxdisk: Some(1000 * 1024 * 1024 * 1024),
                 uptime: Some(86400 * (12 + i as u64) + 3600 * 7),
                 ..Default::default()
@@ -121,36 +131,47 @@ impl DemoCluster {
 
         raw.iter()
             .enumerate()
-            .map(|(idx, (vmid, name, kind, node, status, _cpu_cores, mem_gb, disk_gb))| {
-                let running = *status == "running";
-                let cpu = if running {
-                    0.01 + 0.22 * wave(t, 70 + idx as u64 * 11, idx as f64)
-                } else {
-                    0.0
-                };
-                Guest {
-                    vmid: *vmid,
-                    name: name.to_string(),
-                    kind: kind.to_string(),
-                    node: node.to_string(),
-                    status: status.to_string(),
-                    cpu,
-                    mem: ((*mem_gb as f64) * 1024.0 * 1024.0 * 1024.0 * (0.35 + 0.4 * wave(t, 150 + idx as u64, idx as f64))) as u64,
-                    maxmem: ((*mem_gb as f64) * 1024.0 * 1024.0 * 1024.0) as u64,
-                    disk: ((*disk_gb as f64) * 1024.0 * 1024.0 * 1024.0 * 0.42) as u64,
-                    maxdisk: ((*disk_gb as f64) * 1024.0 * 1024.0 * 1024.0) as u64,
-                    uptime: if running {
-                        3600 * (5 + idx as u64 * 13) + 600
+            .map(
+                |(idx, (vmid, name, kind, node, status, _cpu_cores, mem_gb, disk_gb))| {
+                    let running = *status == "running";
+                    let cpu = if running {
+                        0.01 + 0.22 * wave(t, 70 + idx as u64 * 11, idx as f64)
                     } else {
-                        0
-                    },
-                    netin: (120_000.0 + 90_000.0 * wave(t, 45 + idx as u64, idx as f64)) as u64,
-                    netout: (90_000.0 + 70_000.0 * wave(t, 51 + idx as u64, idx as f64)) as u64,
-                    template: false,
-                    tags: if idx % 4 == 0 { "prod".to_string() } else { String::new() },
-                    pool: None,
-                }
-            })
+                        0.0
+                    };
+                    Guest {
+                        vmid: *vmid,
+                        name: name.to_string(),
+                        kind: kind.to_string(),
+                        node: node.to_string(),
+                        status: status.to_string(),
+                        cpu,
+                        mem: ((*mem_gb as f64)
+                            * 1024.0
+                            * 1024.0
+                            * 1024.0
+                            * (0.35 + 0.4 * wave(t, 150 + idx as u64, idx as f64)))
+                            as u64,
+                        maxmem: ((*mem_gb as f64) * 1024.0 * 1024.0 * 1024.0) as u64,
+                        disk: ((*disk_gb as f64) * 1024.0 * 1024.0 * 1024.0 * 0.42) as u64,
+                        maxdisk: ((*disk_gb as f64) * 1024.0 * 1024.0 * 1024.0) as u64,
+                        uptime: if running {
+                            3600 * (5 + idx as u64 * 13) + 600
+                        } else {
+                            0
+                        },
+                        netin: (120_000.0 + 90_000.0 * wave(t, 45 + idx as u64, idx as f64)) as u64,
+                        netout: (90_000.0 + 70_000.0 * wave(t, 51 + idx as u64, idx as f64)) as u64,
+                        template: false,
+                        tags: if idx % 4 == 0 {
+                            "prod".to_string()
+                        } else {
+                            String::new()
+                        },
+                        pool: None,
+                    }
+                },
+            )
             .collect()
     }
 
@@ -170,8 +191,7 @@ impl DemoCluster {
             .map(|(idx, (node, storage, kind, total_gb, used_gb, shared))| {
                 let total = *total_gb * 1024 * 1024 * 1024;
                 let used = (total as f64
-                    * ((*used_gb as f64 / *total_gb as f64)
-                        + 0.02 * wave(t, 600, idx as f64)))
+                    * ((*used_gb as f64 / *total_gb as f64) + 0.02 * wave(t, 600, idx as f64)))
                     as u64;
                 StorageEntry {
                     node: node.to_string(),
@@ -194,7 +214,16 @@ impl DemoCluster {
 
     pub fn tasks(&self, node: &str, limit: u32) -> Vec<Task> {
         let t = now();
-        let kinds = ["vzdump", "qmstart", "qmstop", "vzdump", "imgcopy", "qmstart", "aptupdate", "vzdump"];
+        let kinds = [
+            "vzdump",
+            "qmstart",
+            "qmstop",
+            "vzdump",
+            "imgcopy",
+            "qmstart",
+            "aptupdate",
+            "vzdump",
+        ];
         let statuses = ["OK", "OK", "OK", "OK", "OK", "OK", "OK", "OK"];
         (0..limit.min(24))
             .map(|i| {
@@ -254,7 +283,10 @@ impl DemoCluster {
         map.insert("name".to_string(), json!(format!("guest-{vmid}")));
         map.insert("cores".to_string(), json!(4));
         map.insert("memory".to_string(), json!(4096));
-        map.insert("net0".to_string(), json!("virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0"));
+        map.insert(
+            "net0".to_string(),
+            json!("virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0"),
+        );
         map.insert("ostype".to_string(), json!("l26"));
         map.insert("scsihw".to_string(), json!("virtio-scsi-pci"));
         map.insert("onboot".to_string(), json!(true));
@@ -263,7 +295,6 @@ impl DemoCluster {
 
     pub fn action(&self, _node: &str, _kind: &str, _vmid: u64, _action: &str) {}
 }
-
 
 /// A realistic self hosted stack, used when the dashboard runs in demo mode.
 pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
@@ -316,27 +347,167 @@ pub fn demo_services() -> Vec<crate::config::ServiceConfig> {
     }
 
     vec![
-        service("Nextcloud", "☁️", "Stockage", "nextcloud.lan", "Fichiers, agenda et contacts", vec![("Fichiers", "ocs.data.meta.files_count", "")]),
-        service("Immich", "📷", "Stockage", "immich.lan", "Photos et videos", vec![("Photos", "photos.length", "")]),
-        service("Syncthing", "🔄", "Stockage", "sync.lan", "Synchronisation de fichiers", vec![("Dossiers", "folders.length", "")]),
-        service("Jellyfin", "🎬", "Multimedia", "jellyfin.lan", "Films et series", vec![("Sessions", "data.count", "")]),
-        service("Plex", "🎞️", "Multimedia", "plex.lan", "Mediatheque", vec![("Bibliotheque", "size", "")]),
-        service("Audiobookshelf", "🎧", "Multimedia", "abs.lan", "Livres audio", vec![]),
-        service("Sonarr", "📺", "Gestion", "sonarr.lan", "Series TV", vec![("Fileurs", "totalRecords", "")]),
-        service("Radarr", "🎬", "Gestion", "radarr.lan", "Films", vec![("Fileurs", "totalRecords", "")]),
-        service("Mealie", "🍳", "Gestion", "mealie.lan", "Recettes et listes de courses", vec![("Recettes", "length", "")]),
-        service("Paperless", "📄", "Gestion", "paperless.lan", "Documentations", vec![("Documents", "count", "")]),
-        service("Pi-hole", "🕳️", "Reseau", "pi.hole.lan", "DNS et bloqueur de pub", vec![("Requetes", "queries.total", "")]),
-        service("AdGuard Home", "🛡️", "Reseau", "adguard.lan", "DNS et bloqueur", vec![("Requetes", "queries", "")]),
-        service("Nginx Proxy Manager", "🌐", "Reseau", "npm.lan", "Reverse proxy et certificats", vec![]),
-        service("Traefik", "🚦", "Reseau", "traefik.lan", "Routage dynamique", vec![]),
-        service("WireGuard", "🔐", "Reseau", "vpn.lan", "Acces distant", vec![]),
-        service("Home Assistant", "🏠", "Domotique", "home.lan", "Maison connectee", vec![("Entites", "length", "")]),
-        service("Vaultwarden", "🔑", "Outils", "vault.lan", "Mots de passe", vec![]),
-        service("Portainer", "🐳", "Outils", "portainer.lan", "Conteneurs Docker", vec![("Conteneurs", "containers.length", "")]),
+        service(
+            "Nextcloud",
+            "☁️",
+            "Stockage",
+            "nextcloud.lan",
+            "Fichiers, agenda et contacts",
+            vec![("Fichiers", "ocs.data.meta.files_count", "")],
+        ),
+        service(
+            "Immich",
+            "📷",
+            "Stockage",
+            "immich.lan",
+            "Photos et videos",
+            vec![("Photos", "photos.length", "")],
+        ),
+        service(
+            "Syncthing",
+            "🔄",
+            "Stockage",
+            "sync.lan",
+            "Synchronisation de fichiers",
+            vec![("Dossiers", "folders.length", "")],
+        ),
+        service(
+            "Jellyfin",
+            "🎬",
+            "Multimedia",
+            "jellyfin.lan",
+            "Films et series",
+            vec![("Sessions", "data.count", "")],
+        ),
+        service(
+            "Plex",
+            "🎞️",
+            "Multimedia",
+            "plex.lan",
+            "Mediatheque",
+            vec![("Bibliotheque", "size", "")],
+        ),
+        service(
+            "Audiobookshelf",
+            "🎧",
+            "Multimedia",
+            "abs.lan",
+            "Livres audio",
+            vec![],
+        ),
+        service(
+            "Sonarr",
+            "📺",
+            "Gestion",
+            "sonarr.lan",
+            "Series TV",
+            vec![("Fileurs", "totalRecords", "")],
+        ),
+        service(
+            "Radarr",
+            "🎬",
+            "Gestion",
+            "radarr.lan",
+            "Films",
+            vec![("Fileurs", "totalRecords", "")],
+        ),
+        service(
+            "Mealie",
+            "🍳",
+            "Gestion",
+            "mealie.lan",
+            "Recettes et listes de courses",
+            vec![("Recettes", "length", "")],
+        ),
+        service(
+            "Paperless",
+            "📄",
+            "Gestion",
+            "paperless.lan",
+            "Documentations",
+            vec![("Documents", "count", "")],
+        ),
+        service(
+            "Pi-hole",
+            "🕳️",
+            "Reseau",
+            "pi.hole.lan",
+            "DNS et bloqueur de pub",
+            vec![("Requetes", "queries.total", "")],
+        ),
+        service(
+            "AdGuard Home",
+            "🛡️",
+            "Reseau",
+            "adguard.lan",
+            "DNS et bloqueur",
+            vec![("Requetes", "queries", "")],
+        ),
+        service(
+            "Nginx Proxy Manager",
+            "🌐",
+            "Reseau",
+            "npm.lan",
+            "Reverse proxy et certificats",
+            vec![],
+        ),
+        service(
+            "Traefik",
+            "🚦",
+            "Reseau",
+            "traefik.lan",
+            "Routage dynamique",
+            vec![],
+        ),
+        service(
+            "WireGuard",
+            "🔐",
+            "Reseau",
+            "vpn.lan",
+            "Acces distant",
+            vec![],
+        ),
+        service(
+            "Home Assistant",
+            "🏠",
+            "Domotique",
+            "home.lan",
+            "Maison connectee",
+            vec![("Entites", "length", "")],
+        ),
+        service(
+            "Vaultwarden",
+            "🔑",
+            "Outils",
+            "vault.lan",
+            "Mots de passe",
+            vec![],
+        ),
+        service(
+            "Portainer",
+            "🐳",
+            "Outils",
+            "portainer.lan",
+            "Conteneurs Docker",
+            vec![("Conteneurs", "containers.length", "")],
+        ),
         service("n8n", "⚡", "Outils", "n8n.lan", "Automatisations", vec![]),
-        service("Grafana", "📊", "Supervision", "grafana.lan", "Tableaux de bord", vec![]),
-        service("Uptime Kuma", "💚", "Supervision", "kuma.lan", "Sondes de disponibilite", vec![]),
+        service(
+            "Grafana",
+            "📊",
+            "Supervision",
+            "grafana.lan",
+            "Tableaux de bord",
+            vec![],
+        ),
+        service(
+            "Uptime Kuma",
+            "💚",
+            "Supervision",
+            "kuma.lan",
+            "Sondes de disponibilite",
+            vec![],
+        ),
     ]
 }
 

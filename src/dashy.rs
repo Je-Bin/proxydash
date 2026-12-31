@@ -59,7 +59,8 @@ fn monogram(name: &str) -> String {
 
 /// Read a Dashy YAML document and return the matching services.
 pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
-    let root: Value = serde_norway::from_str(document).map_err(|e| format!("YAML invalide: {e}"))?;
+    let root: Value =
+        serde_norway::from_str(document).map_err(|e| format!("YAML invalide: {e}"))?;
 
     let items = find_items(&root).ok_or_else(|| {
         "aucune liste d'applications trouvee (attendu: une sequence, ou une cle apps/items/services)"
@@ -82,8 +83,8 @@ pub fn convert(document: &str) -> Result<Vec<ServiceConfig>, String> {
         let icon = first_string(item, &["icon"]);
         let icon_value = pick_icon(icon.as_deref(), &name);
         let description = first_string(item, &["description", "subtitle"]);
-        let group =
-            first_string(item, &["group", "category", "section"]).unwrap_or_else(|| "Applications".to_string());
+        let group = first_string(item, &["group", "category", "section"])
+            .unwrap_or_else(|| "Applications".to_string());
 
         let tags = match item.get("tags") {
             Some(Value::String(tags)) => tags

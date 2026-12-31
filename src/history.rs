@@ -143,10 +143,7 @@ pub fn load(path: &Path) -> Option<History> {
     match serde_json::from_str::<History>(&text) {
         Ok(history) if history.version == FORMAT_VERSION => Some(history),
         Ok(history) => {
-            tracing::warn!(
-                "historique de format inconnu ({}), ignore",
-                history.version
-            );
+            tracing::warn!("historique de format inconnu ({}), ignore", history.version);
             None
         }
         Err(failure) => {
@@ -168,12 +165,10 @@ pub fn save(path: &Path, history: &History) -> Result<(), String> {
         // Le fichier contient la vie des applications : les permissions
         // d'origine sont conservees, comme pour la configuration.
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(
-            &temporary,
-            std::fs::Permissions::from_mode(0o600),
-        );
+        let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
     }
-    std::fs::rename(&temporary, path).map_err(|failure| format!("{}: {failure}", path.display()))?;
+    std::fs::rename(&temporary, path)
+        .map_err(|failure| format!("{}: {failure}", path.display()))?;
     Ok(())
 }
 

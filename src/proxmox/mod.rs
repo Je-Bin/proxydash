@@ -6,7 +6,10 @@ use crate::config::ProxmoxConfig;
 use crate::error::AppError;
 use client::ProxmoxClient;
 use demo::DemoCluster;
-use types::{ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, NodeStorage, StorageEntry, Task};
+use types::{
+    ClusterResource, ClusterStatus, Guest, JournalEntry, NodeStatus, NodeStorage, StorageEntry,
+    Task,
+};
 
 #[derive(Clone)]
 pub enum Backend {
@@ -59,9 +62,10 @@ impl Backend {
                 // reconstruit a partir du champ "node" ou de l'identifiant.
                 for resource in resources.iter_mut() {
                     if resource.name.is_none() {
-                        resource.name = resource.node.clone().or_else(|| {
-                            resource.id.rsplit('/').next().map(str::to_string)
-                        });
+                        resource.name = resource
+                            .node
+                            .clone()
+                            .or_else(|| resource.id.rsplit('/').next().map(str::to_string));
                     }
                 }
                 Ok(resources)
@@ -111,13 +115,11 @@ impl Backend {
                     .collect();
 
                 for node in node_names(c).await {
-                    let volumes: Vec<NodeStorage> = match c
-                        .get_data(&format!("/nodes/{node}/storage"))
-                        .await
-                    {
-                        Ok(volumes) => volumes,
-                        Err(_) => continue,
-                    };
+                    let volumes: Vec<NodeStorage> =
+                        match c.get_data(&format!("/nodes/{node}/storage")).await {
+                            Ok(volumes) => volumes,
+                            Err(_) => continue,
+                        };
                     for volume in volumes {
                         match entries
                             .iter_mut()
@@ -137,7 +139,10 @@ impl Backend {
 
     pub async fn tasks(&self, node: &str, limit: u32) -> Result<Vec<Task>, AppError> {
         match self {
-            Self::Live(c) => c.get_data(&format!("/nodes/{node}/tasks?limit={limit}")).await,
+            Self::Live(c) => {
+                c.get_data(&format!("/nodes/{node}/tasks?limit={limit}"))
+                    .await
+            }
             Self::Demo(d) => Ok(d.tasks(node, limit)),
             Self::Unavailable => Ok(Vec::new()),
         }
@@ -145,7 +150,10 @@ impl Backend {
 
     pub async fn journal(&self, node: &str, limit: u32) -> Result<Vec<JournalEntry>, AppError> {
         match self {
-            Self::Live(c) => c.get_data(&format!("/nodes/{node}/journal?limit={limit}")).await,
+            Self::Live(c) => {
+                c.get_data(&format!("/nodes/{node}/journal?limit={limit}"))
+                    .await
+            }
             Self::Demo(d) => Ok(d.journal(node, limit)),
             Self::Unavailable => Ok(Vec::new()),
         }
@@ -159,7 +167,8 @@ impl Backend {
     ) -> Result<serde_json::Map<String, serde_json::Value>, AppError> {
         match self {
             Self::Live(c) => {
-                c.get_data(&format!("/nodes/{node}/{kind}/{vmid}/config")).await
+                c.get_data(&format!("/nodes/{node}/{kind}/{vmid}/config"))
+                    .await
             }
             Self::Demo(d) => Ok(d.guest_config(node, kind, vmid)),
             Self::Unavailable => Ok(serde_json::Map::new()),
@@ -182,7 +191,9 @@ impl Backend {
                 d.action(node, kind, vmid, action);
                 Ok(())
             }
-            Self::Unavailable => Err(AppError::NotFound("no Proxmox cluster configured".to_string())),
+            Self::Unavailable => Err(AppError::NotFound(
+                "no Proxmox cluster configured".to_string(),
+            )),
         }
     }
 }
@@ -191,11 +202,11 @@ impl Backend {
 /// L API des ressources ne donne pas toujours le nom d un noeud : il est
 /// alors reconstruit a partir de l identifiant.
 async fn node_names(client: &ProxmoxClient) -> Vec<String> {
-    let resources: Vec<ClusterResource> = match client.get_data("/cluster/resources?type=node").await
-    {
-        Ok(resources) => resources,
-        Err(_) => return Vec::new(),
-    };
+    let resources: Vec<ClusterResource> =
+        match client.get_data("/cluster/resources?type=node").await {
+            Ok(resources) => resources,
+            Err(_) => return Vec::new(),
+        };
     resources
         .into_iter()
         .filter_map(|resource| {
@@ -207,4 +218,3 @@ async fn node_names(client: &ProxmoxClient) -> Vec<String> {
         })
         .collect()
 }
-

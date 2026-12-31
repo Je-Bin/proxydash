@@ -26,9 +26,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/incidents", get(incidents_endpoint))
         .route("/api/report", get(report_endpoint))
         .route("/api/config", get(config_endpoint))
-        .route("/api/config/services", get(config_services).post(create_service))
+        .route(
+            "/api/config/services",
+            get(config_services).post(create_service),
+        )
         .route("/api/config/services/order", post(reorder_services))
-        .route("/api/config/services/{name}", put(update_service).delete(delete_service))
+        .route(
+            "/api/config/services/{name}",
+            put(update_service).delete(delete_service),
+        )
         .route("/api/nodes", get(nodes_endpoint))
         .route("/api/proxmox/status", get(proxmox_status))
         .route("/api/proxmox/test", post(proxmox_test))
@@ -64,7 +70,11 @@ pub fn router(state: AppState) -> Router {
 }
 
 /// Optional HTTP basic authentication for the whole dashboard.
-async fn require_basic_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
+async fn require_basic_auth(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
     let auth = {
         let config = state.config.read().await;
         config.server.basic_auth.clone()
@@ -90,7 +100,10 @@ async fn require_basic_auth(State(state): State<AppState>, request: Request, nex
 
     (
         StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Basic realm=\"Proxydash\", charset=\"UTF-8\"")],
+        [(
+            header::WWW_AUTHENTICATE,
+            "Basic realm=\"Proxydash\", charset=\"UTF-8\"",
+        )],
         "Authentication required",
     )
         .into_response()
@@ -129,11 +142,15 @@ fn pve_version(details: &[Result<NodeStatus, AppError>]) -> Option<String> {
 /// La connexion au cluster donne deja sa version : l application qui y renvoie
 /// n'a pas d autre moyen de l'apprendre.
 fn complete_cluster_version(services: &mut Value, endpoint: &str, version: Option<&str>) {
-    let Some(version) = version else { return; };
+    let Some(version) = version else {
+        return;
+    };
     if endpoint.is_empty() {
         return;
     }
-    let Some(items) = services.as_array_mut() else { return; };
+    let Some(items) = services.as_array_mut() else {
+        return;
+    };
     for item in items {
         let url = item
             .get("url")
@@ -200,7 +217,6 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, AppError
             .map(|n| backend.tasks(n.node.as_deref().unwrap_or(""), 25)),
     )
     .await;
-
 
     let mut tasks: Vec<Task> = Vec::new();
     for list in task_lists {
@@ -498,11 +514,15 @@ async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQu
     let declaree = {
         let services = state.service_configs.read().await;
         services.iter().any(|service| {
-            [service.url.as_deref(), service.target.as_deref(), service.icon.as_deref()]
-                .into_iter()
-                .flatten()
-                .filter(|valeur| crate::icon::is_http_url(valeur))
-                .any(|valeur| crate::icon::base_url(valeur) == key)
+            [
+                service.url.as_deref(),
+                service.target.as_deref(),
+                service.icon.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|valeur| crate::icon::is_http_url(valeur))
+            .any(|valeur| crate::icon::base_url(valeur) == key)
         })
     };
     if !declaree {
@@ -538,14 +558,17 @@ async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQu
     response
 }
 
-
 async fn config_endpoint(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let (path, writable) = {
         let config = state.config.read().await;
         let path = config.source_path.clone();
         let writable = path
             .as_ref()
-            .map(|path| std::fs::metadata(path).map(|meta| !meta.permissions().readonly()).unwrap_or(false))
+            .map(|path| {
+                std::fs::metadata(path)
+                    .map(|meta| !meta.permissions().readonly())
+                    .unwrap_or(false)
+            })
             .unwrap_or(false);
         (path, writable)
     };
@@ -631,7 +654,10 @@ async fn update_service(
 
     let existant = {
         let services = state.service_configs.read().await;
-        services.iter().find(|service| service.name == name).cloned()
+        services
+            .iter()
+            .find(|service| service.name == name)
+            .cloned()
     };
     let base = existant.unwrap_or_else(|| crate::config::ServiceConfig {
         name: name.clone(),
@@ -686,8 +712,8 @@ async fn delete_service(
     authorize(&state, &headers).await?;
     let path = { state.config.read().await.source_path.clone() }
         .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
-    let removed = crate::configedit::remove(&path, &name)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let removed =
+        crate::configedit::remove(&path, &name).map_err(|e| AppError::Internal(e.to_string()))?;
     if removed {
         reload_config(&state).await?;
     }
@@ -749,7 +775,6 @@ async fn incidents_endpoint(State(state): State<AppState>) -> Result<Json<Value>
     };
     Ok(Json(json!(incidents)))
 }
-
 
 /// Identifiants Proxmox envoyes par l'interface.
 #[derive(Debug, serde::Deserialize, Default)]
@@ -858,7 +883,11 @@ async fn proxmox_status(State(state): State<AppState>) -> Json<Value> {
     tracing::info!(
         "cluster Proxmox {} (mode {})",
         credentials.describe(),
-        if credentials.uses_ticket() { "ticket" } else { "jeton" }
+        if credentials.uses_ticket() {
+            "ticket"
+        } else {
+            "jeton"
+        }
     );
 
     if let Ok(client) = ProxmoxClient::with_credentials(&credentials) {
@@ -1018,7 +1047,8 @@ async fn report_csv(
     let month = query.get("month").cloned().unwrap_or_default();
     let rows = crate::services::monthly_report(&state, &month).await;
 
-    let mut csv = String::from("service;groupe;disponibilite;controles;incidents;indisponible;etat\n");
+    let mut csv =
+        String::from("service;groupe;disponibilite;controles;incidents;indisponible;etat\n");
     for row in rows {
         // Sans mesure, la disponibilite est inconnue : une cellule vide
         // vaut mieux qu'un 0,00 % qui ferait croire a une panne totale.
@@ -1103,7 +1133,10 @@ async fn guest_config(
         .iter()
         .find(|g| g.vmid == vmid && g.kind == kind)
         .ok_or_else(|| AppError::NotFound(format!("guest {kind}/{vmid}")))?;
-    let config = state.backend().guest_config(&guest.node, &kind, vmid).await?;
+    let config = state
+        .backend()
+        .guest_config(&guest.node, &kind, vmid)
+        .await?;
     Ok(Json(json!({ "guest": guest, "config": config })))
 }
 
@@ -1120,16 +1153,12 @@ async fn guest_action(
     }
 
     const ALLOWED: [&str; 7] = [
-        "start",
-        "stop",
-        "shutdown",
-        "reboot",
-        "suspend",
-        "resume",
-        "reset",
+        "start", "stop", "shutdown", "reboot", "suspend", "resume", "reset",
     ];
     if !ALLOWED.contains(&action.as_str()) {
-        return Err(AppError::BadRequest(format!("unsupported action: {action}")));
+        return Err(AppError::BadRequest(format!(
+            "unsupported action: {action}"
+        )));
     }
 
     let guests = state.backend().guests().await?;
@@ -1293,13 +1322,22 @@ mod tests {
     #[test]
     fn chaque_jeton_de_la_liste_est_accepte() {
         let expected = vec!["cle-a".to_string(), "cle-b".to_string()];
-        assert!(token_matches_any(&expected, &headers_with(&[("x-api-token", "cle-a")])));
-        assert!(token_matches_any(&expected, &headers_with(&[("x-api-token", "cle-b")])));
+        assert!(token_matches_any(
+            &expected,
+            &headers_with(&[("x-api-token", "cle-a")])
+        ));
+        assert!(token_matches_any(
+            &expected,
+            &headers_with(&[("x-api-token", "cle-b")])
+        ));
         assert!(token_matches_any(
             &expected,
             &headers_with(&[("authorization", "Bearer cle-b")])
         ));
-        assert!(!token_matches_any(&expected, &headers_with(&[("x-api-token", "cle-c")])));
+        assert!(!token_matches_any(
+            &expected,
+            &headers_with(&[("x-api-token", "cle-c")])
+        ));
         assert!(!token_matches_any(&expected, &HeaderMap::new()));
     }
 
@@ -1402,8 +1440,12 @@ mod tests {
         assert_eq!(fusion.name, "Nouveau nom");
         assert_eq!(fusion.group, "Stockage");
         // Un nom vide ne renomme pas.
-        let (_, nom) = merge_patch(&application_avec_secret(), "App", patch(json!({ "name": "   " })))
-            .unwrap();
+        let (_, nom) = merge_patch(
+            &application_avec_secret(),
+            "App",
+            patch(json!({ "name": "   " })),
+        )
+        .unwrap();
         assert_eq!(nom, "App");
     }
 

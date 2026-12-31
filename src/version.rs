@@ -57,8 +57,14 @@ pub const FAMILIES: &[Family] = &[
     Family {
         match_name: "sonarr",
         probes: &[
-            Probe { path: "/api/v3/system/status", json_path: Some("version") },
-            Probe { path: "/api/v2/system/status", json_path: Some("version") },
+            Probe {
+                path: "/api/v3/system/status",
+                json_path: Some("version"),
+            },
+            Probe {
+                path: "/api/v2/system/status",
+                json_path: Some("version"),
+            },
         ],
         repo: Some("Sonarr/Sonarr"),
         html: true,
@@ -66,8 +72,14 @@ pub const FAMILIES: &[Family] = &[
     Family {
         match_name: "radarr",
         probes: &[
-            Probe { path: "/api/v3/system/status", json_path: Some("version") },
-            Probe { path: "/api/v2/system/status", json_path: Some("version") },
+            Probe {
+                path: "/api/v3/system/status",
+                json_path: Some("version"),
+            },
+            Probe {
+                path: "/api/v2/system/status",
+                json_path: Some("version"),
+            },
         ],
         repo: Some("Radarr/Radarr"),
         html: true,
@@ -75,8 +87,14 @@ pub const FAMILIES: &[Family] = &[
     Family {
         match_name: "prowlarr",
         probes: &[
-            Probe { path: "/api/v1/system/status", json_path: Some("version") },
-            Probe { path: "/api/v3/system/status", json_path: Some("version") },
+            Probe {
+                path: "/api/v1/system/status",
+                json_path: Some("version"),
+            },
+            Probe {
+                path: "/api/v3/system/status",
+                json_path: Some("version"),
+            },
         ],
         repo: Some("Prowlarr/Prowlarr"),
         html: true,
@@ -84,112 +102,169 @@ pub const FAMILIES: &[Family] = &[
     Family {
         match_name: "lidarr",
         probes: &[
-            Probe { path: "/api/v1/system/status", json_path: Some("version") },
-            Probe { path: "/api/v3/system/status", json_path: Some("version") },
+            Probe {
+                path: "/api/v1/system/status",
+                json_path: Some("version"),
+            },
+            Probe {
+                path: "/api/v3/system/status",
+                json_path: Some("version"),
+            },
         ],
         repo: Some("Lidarr/Lidarr"),
         html: true,
     },
     Family {
         match_name: "shelfarr",
-        probes: &[Probe { path: "/api/v1/system/status", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/api/v1/system/status",
+            json_path: Some("version"),
+        }],
         repo: None,
         html: true,
     },
     Family {
         match_name: "seerr",
-        probes: &[Probe { path: "/api/v1/status", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/api/v1/status",
+            json_path: Some("version"),
+        }],
         repo: None,
         html: true,
     },
     Family {
         match_name: "overseerr",
-        probes: &[Probe { path: "/api/v1/status", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/api/v1/status",
+            json_path: Some("version"),
+        }],
         repo: None,
         html: true,
     },
     Family {
         match_name: "jellyfin",
-        probes: &[Probe { path: "/System/Info/Public", json_path: Some("Version") }],
+        probes: &[Probe {
+            path: "/System/Info/Public",
+            json_path: Some("Version"),
+        }],
         repo: Some("jellyfin/jellyfin"),
         html: true,
     },
     Family {
         match_name: "nextcloud",
-        probes: &[Probe { path: "/status.php", json_path: Some("versionstring") }],
+        probes: &[Probe {
+            path: "/status.php",
+            json_path: Some("versionstring"),
+        }],
         repo: Some("nextcloud/server"),
         html: true,
     },
     Family {
         match_name: "plex",
-        probes: &[Probe { path: "/identity", json_path: None }],
+        probes: &[Probe {
+            path: "/identity",
+            json_path: None,
+        }],
         repo: None,
         html: true,
     },
     Family {
         match_name: "gitea",
-        probes: &[Probe { path: "/api/v1/version", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/api/v1/version",
+            json_path: Some("version"),
+        }],
         repo: Some("go-gitea/gitea"),
         html: true,
     },
     Family {
         match_name: "headscale",
-        probes: &[Probe { path: "/version", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/version",
+            json_path: Some("version"),
+        }],
         repo: Some("juanfont/headscale"),
         html: true,
     },
     Family {
         match_name: "ntfy",
-        probes: &[Probe { path: "/v1/version", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/v1/version",
+            json_path: Some("version"),
+        }],
         repo: Some("binwiederhier/ntfy"),
         html: true,
     },
     Family {
         match_name: "adguard",
-        probes: &[Probe { path: "/control/status", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/control/status",
+            json_path: Some("version"),
+        }],
         repo: Some("AdguardTeam/AdGuardHome"),
         html: true,
     },
     Family {
         match_name: "home assistant",
-        probes: &[Probe { path: "/manifest.json", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/manifest.json",
+            json_path: Some("version"),
+        }],
         repo: Some("home-assistant/core"),
         html: true,
     },
     Family {
         match_name: "homeassistant",
-        probes: &[Probe { path: "/manifest.json", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/manifest.json",
+            json_path: Some("version"),
+        }],
         repo: Some("home-assistant/core"),
         html: true,
     },
     Family {
         match_name: "tautulli",
-        probes: &[Probe { path: "/api/v2/server", json_path: Some("response.data.version") }],
+        probes: &[Probe {
+            path: "/api/v2/server",
+            json_path: Some("response.data.version"),
+        }],
         repo: Some("Tautulli/Tautulli"),
         html: true,
     },
     Family {
         match_name: "filebrowser",
-        probes: &[Probe { path: "/api/health", json_path: None }],
+        probes: &[Probe {
+            path: "/api/health",
+            json_path: None,
+        }],
         repo: Some("filebrowser/filebrowser"),
         html: true,
     },
     Family {
         match_name: "vaultwarden",
         // /api/config est public et annonce la version du serveur.
-        probes: &[Probe { path: "/api/config", json_path: Some("version") }],
+        probes: &[Probe {
+            path: "/api/config",
+            json_path: Some("version"),
+        }],
         repo: Some("dani-garcia/vaultwarden"),
         html: true,
     },
     Family {
         match_name: "authentik",
-        probes: &[Probe { path: "/api/v3/root/config/", json_path: None }],
+        probes: &[Probe {
+            path: "/api/v3/root/config/",
+            json_path: None,
+        }],
         repo: Some("goauthentik/authentik"),
         html: true,
     },
     Family {
         match_name: "transmission",
-        probes: &[Probe { path: "/transmission/rpc", json_path: None }],
+        probes: &[Probe {
+            path: "/transmission/rpc",
+            json_path: None,
+        }],
         repo: Some("transmission/transmission"),
         html: true,
     },
@@ -210,7 +285,9 @@ pub const FAMILIES: &[Family] = &[
 /// Trouve la famille d'un service a partir de son nom.
 pub fn family_for(name: &str) -> Option<&'static Family> {
     let lowered = name.to_lowercase();
-    FAMILIES.iter().find(|family| lowered.contains(family.match_name))
+    FAMILIES
+        .iter()
+        .find(|family| lowered.contains(family.match_name))
 }
 
 /// Depot GitHub publieant les versions d'une application.
@@ -221,7 +298,8 @@ pub fn repo_for(name: &str) -> Option<&'static str> {
 /// Cache des versions detectees, pour ne pas interroger les applications
 /// a chaque cycle de supervision.
 fn detection_cache() -> &'static Mutex<HashMap<String, (VersionInfo, std::time::Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (VersionInfo, std::time::Instant)>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<String, (VersionInfo, std::time::Instant)>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -260,7 +338,11 @@ pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<Stri
     {
         let cache = upstream_cache().lock().ok()?;
         if let Some((cached, stamp)) = cache.get(repo) {
-            let lifetime = if cached.is_some() { UPSTREAM_TTL } else { UPSTREAM_RETRY };
+            let lifetime = if cached.is_some() {
+                UPSTREAM_TTL
+            } else {
+                UPSTREAM_RETRY
+            };
             if stamp.elapsed() < lifetime {
                 return cached.clone();
             }
@@ -276,7 +358,10 @@ pub async fn latest_release(client: &reqwest::Client, repo: &str) -> Option<Stri
     };
 
     if let Ok(mut cache) = upstream_cache().lock() {
-        cache.insert(repo.to_string(), (latest.clone(), std::time::Instant::now()));
+        cache.insert(
+            repo.to_string(),
+            (latest.clone(), std::time::Instant::now()),
+        );
     }
     latest
 }
@@ -347,7 +432,10 @@ async fn fetch_latest_api(client: &reqwest::Client, repo: &str) -> Option<String
     };
     if !response.status().is_success() {
         // L API GitHub limite les requetes : on retente plus tard.
-        tracing::debug!("GitHub a refuse la requete pour {repo}: {}", response.status());
+        tracing::debug!(
+            "GitHub a refuse la requete pour {repo}: {}",
+            response.status()
+        );
         return None;
     }
     let payload = response.json::<serde_json::Value>().await.ok()?;
@@ -518,7 +606,10 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
 /// Extrait un mot apres un separateur, comme ": " ou "=".
 fn token_after(text: &str) -> Option<String> {
     let trimmed = text.trim_start();
-    let trimmed = trimmed.strip_prefix('"').or_else(|| trimmed.strip_prefix('\'')).unwrap_or(trimmed);
+    let trimmed = trimmed
+        .strip_prefix('"')
+        .or_else(|| trimmed.strip_prefix('\''))
+        .unwrap_or(trimmed);
     let trimmed = trimmed.trim_start();
     let token: String = trimmed
         .chars()
@@ -748,7 +839,9 @@ pub async fn detect(
 
     // 3. Page HTML de l'application.
     if info.version.is_none() {
-        let allowed = family_for(&cfg.name).map(|family| family.html).unwrap_or(true);
+        let allowed = family_for(&cfg.name)
+            .map(|family| family.html)
+            .unwrap_or(true);
         if allowed {
             if let Some(body) = html_body {
                 if let Some(version) = extract_version_from_text(body) {
@@ -893,7 +986,11 @@ pub async fn detect_with_html(
         }
     }
 
-    let base = cfg.url.clone().or_else(|| cfg.target.clone()).unwrap_or_default();
+    let base = cfg
+        .url
+        .clone()
+        .or_else(|| cfg.target.clone())
+        .unwrap_or_default();
     let html = if base.is_empty() {
         None
     } else {
@@ -943,7 +1040,10 @@ mod tests {
                 .as_deref(),
             Some("2026.11.1")
         );
-        assert_eq!(tag_from_url("https://github.com/owner/repo/releases/tag/"), None);
+        assert_eq!(
+            tag_from_url("https://github.com/owner/repo/releases/tag/"),
+            None
+        );
     }
 
     #[test]
@@ -975,14 +1075,22 @@ mod tests {
 
     #[test]
     fn ignore_api_version() {
-        let body = "<MediaContainer apiVersion=\"1.2.5\" version=\"1.43.6.11212\"></MediaContainer>";
-        assert_eq!(extract_version_from_text(body).as_deref(), Some("1.43.6.11212"));
+        let body =
+            "<MediaContainer apiVersion=\"1.2.5\" version=\"1.43.6.11212\"></MediaContainer>";
+        assert_eq!(
+            extract_version_from_text(body).as_deref(),
+            Some("1.43.6.11212")
+        );
     }
 
     #[test]
     fn ignore_xml_declaration() {
-        let body = "<?xml version=\"1.0\"?><MediaContainer version=\"1.43.6.11212\"></MediaContainer>";
-        assert_eq!(extract_version_from_text(body).as_deref(), Some("1.43.6.11212"));
+        let body =
+            "<?xml version=\"1.0\"?><MediaContainer version=\"1.43.6.11212\"></MediaContainer>";
+        assert_eq!(
+            extract_version_from_text(body).as_deref(),
+            Some("1.43.6.11212")
+        );
     }
 
     #[test]
@@ -1014,7 +1122,10 @@ mod tests {
 
     #[test]
     fn find_family() {
-        assert_eq!(family_for("Jellyfin").and_then(|f| f.repo), Some("jellyfin/jellyfin"));
+        assert_eq!(
+            family_for("Jellyfin").and_then(|f| f.repo),
+            Some("jellyfin/jellyfin")
+        );
         assert!(family_for("App inconnue").is_none());
     }
 
@@ -1072,7 +1183,10 @@ mod tests {
     #[test]
     fn update_flag_survives_an_inconclusive_comparison() {
         assert_eq!(resolve_update(Some(true), "2.0", Some("1.0")), Some(true));
-        assert_eq!(resolve_update(Some(true), "inconnu", Some("1.0")), Some(true));
+        assert_eq!(
+            resolve_update(Some(true), "inconnu", Some("1.0")),
+            Some(true)
+        );
         assert_eq!(resolve_update(None, "2.0", Some("1.0")), Some(true));
         assert_eq!(resolve_update(None, "1.0", Some("1.0")), Some(false));
         assert_eq!(resolve_update(None, "2.0", None), None);

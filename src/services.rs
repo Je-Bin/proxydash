@@ -447,7 +447,9 @@ async fn icmp_ping(host: &str, timeout_ms: u64) -> Result<u64, String> {
     if cfg!(target_os = "macos") {
         command.arg("-W").arg(timeout_ms.max(100).to_string());
     } else {
-        command.arg("-W").arg((timeout_ms / 1000).max(1).to_string());
+        command
+            .arg("-W")
+            .arg((timeout_ms / 1000).max(1).to_string());
     }
     command.arg(host);
     // Sans cette option, un ping interrompu continue de tourner en fond.
@@ -492,7 +494,11 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
                 return Probe::down("port manquant");
             }
             let started = Instant::now();
-            match tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host.clone(), port))).await
+            match tokio::time::timeout(
+                timeout,
+                tokio::net::TcpStream::connect((host.clone(), port)),
+            )
+            .await
             {
                 Ok(Ok(_stream)) => Probe::up(started.elapsed().as_millis() as u64),
                 Ok(Err(e)) => Probe::down(e.to_string()),
@@ -501,7 +507,8 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
         }
         "dns" => {
             let started = Instant::now();
-            match tokio::time::timeout(timeout, tokio::net::lookup_host((target.clone(), 0))).await {
+            match tokio::time::timeout(timeout, tokio::net::lookup_host((target.clone(), 0))).await
+            {
                 Ok(Ok(mut addrs)) => {
                     if addrs.next().is_some() {
                         Probe::up(started.elapsed().as_millis() as u64)
@@ -514,7 +521,11 @@ async fn probe(client: &reqwest::Client, cfg: &ServiceConfig) -> Probe {
             }
         }
         "icmp" => {
-            let host = target.split_whitespace().next().unwrap_or(&target).to_string();
+            let host = target
+                .split_whitespace()
+                .next()
+                .unwrap_or(&target)
+                .to_string();
             match icmp_ping(&host, cfg.timeout_ms).await {
                 Ok(latency) => Probe::up(latency),
                 Err(e) => Probe::down(e),
@@ -717,7 +728,9 @@ fn demo_widget_value(label: &str, index: usize) -> String {
         l if l.contains("session") => (seed % 7).to_string(),
         l if l.contains("file") => format!("{}", 1200 + seed * 13),
         l if l.contains("queue") || l.contains("torrent") => (seed % 5).to_string(),
-        l if l.contains("disk") || l.contains("espace") => format!("{}.{} Go", seed / 10, seed % 10),
+        l if l.contains("disk") || l.contains("espace") => {
+            format!("{}.{} Go", seed / 10, seed % 10)
+        }
         l if l.contains("uptime") => format!("{} j", 3 + seed % 40),
         l if l.contains("temp") || l.contains("cpu") => format!("{} °C", 30 + seed % 25),
         l if l.contains("docker") || l.contains("container") => (seed % 18).to_string(),
@@ -859,13 +872,14 @@ pub fn heatmap_grid(buckets: &VecDeque<CheckBucket>, hours: usize) -> Vec<Vec<Op
                 total += bucket.total;
             }
         }
-        cells.push(if total == 0 { None } else { Some(ok as f64 / total as f64) });
+        cells.push(if total == 0 {
+            None
+        } else {
+            Some(ok as f64 / total as f64)
+        });
     }
 
-    cells
-        .chunks(24)
-        .map(|chunk| chunk.to_vec())
-        .collect()
+    cells.chunks(24).map(|chunk| chunk.to_vec()).collect()
 }
 
 /// Analyse un mois ecrit "AAAA-MM".
@@ -904,7 +918,11 @@ pub async fn monthly_report(state: &AppState, month: &str) -> Vec<serde_json::Va
         .unwrap_or(0);
     let end = chrono::NaiveDate::from_ymd_opt(
         if month_number == 12 { year + 1 } else { year },
-        if month_number == 12 { 1 } else { month_number + 1 },
+        if month_number == 12 {
+            1
+        } else {
+            month_number + 1
+        },
         1,
     )
     .and_then(|date| date.and_hms_opt(0, 0, 0))
@@ -1095,8 +1113,16 @@ pub fn spawn_monitor(state: AppState) {
             let limit = state.config.read().await.dashboard.history_limit.min(180);
             {
                 let mut guard = state.services.write().await;
-                for (cfg, outcome, version, version_latest, version_source, update, problems, entities) in
-                    results
+                for (
+                    cfg,
+                    outcome,
+                    version,
+                    version_latest,
+                    version_source,
+                    update,
+                    problems,
+                    entities,
+                ) in results
                 {
                     if let Some(entry) = guard.iter_mut().find(|s| s.name == cfg.name) {
                         if version.is_some() {
@@ -1193,15 +1219,8 @@ pub fn spawn_monitor(state: AppState) {
                 if !wanted || (quiet && current != "down") {
                     continue;
                 }
-                crate::notify::send(
-                    &state.http,
-                    &notify_config,
-                    name,
-                    current,
-                    &title,
-                    &message,
-                )
-                .await;
+                crate::notify::send(&state.http, &notify_config, name, current, &title, &message)
+                    .await;
             }
 
             // Widgets are refreshed on their own schedule.
@@ -1221,7 +1240,8 @@ pub fn spawn_monitor(state: AppState) {
                             .and_then(|c| c.widgets.get(widget_index))
                             .cloned();
                         if let Some(cfg) = cfg {
-                            widget.next_due = now + Duration::from_secs(cfg.interval_seconds.max(10));
+                            widget.next_due =
+                                now + Duration::from_secs(cfg.interval_seconds.max(10));
                             jobs.push((name.clone(), widget_index, cfg));
                         }
                     }
@@ -1366,7 +1386,8 @@ mod tests {
 
     #[test]
     fn sanitize_error_removes_the_query_string() {
-        let cleaned = sanitize_error("error sending request for url (http://host/api?token=secret)");
+        let cleaned =
+            sanitize_error("error sending request for url (http://host/api?token=secret)");
         assert!(!cleaned.contains("secret"));
         assert!(cleaned.contains("http://host"));
     }
@@ -1376,9 +1397,8 @@ mod tests {
         // La recherche doit retenir la position la plus proche : tester
         // « http:// » seulement quand « https:// » est absent laissait passer
         // la chaine de requete de l'URL https.
-        let cleaned = sanitize_error(
-            "erreur (https://host/api?token=secret) puis http://autre/cle=autre",
-        );
+        let cleaned =
+            sanitize_error("erreur (https://host/api?token=secret) puis http://autre/cle=autre");
         assert!(!cleaned.contains("secret"));
         assert!(!cleaned.contains("cle=autre"));
         assert!(cleaned.contains("https://host/..."));
@@ -1470,7 +1490,10 @@ mod tests {
         let month = chrono::Local::now().format("%Y-%m").to_string();
         let rows = monthly_report(&state, &month).await;
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].get("checks").and_then(|value| value.as_u64()), Some(0));
+        assert_eq!(
+            rows[0].get("checks").and_then(|value| value.as_u64()),
+            Some(0)
+        );
         // Sans mesure, la disponibilite est inconnue, pas parfaite.
         assert!(rows[0].get("availability").unwrap().is_null());
     }

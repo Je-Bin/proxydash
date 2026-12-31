@@ -309,7 +309,10 @@ fn origin_of(url: &str) -> &str {
     match url.find("://") {
         Some(index) => {
             let rest = &url[index + 3..];
-            let end = rest.find('/').map(|pos| index + 3 + pos).unwrap_or(url.len());
+            let end = rest
+                .find('/')
+                .map(|pos| index + 3 + pos)
+                .unwrap_or(url.len());
             &url[..end]
         }
         None => url,
@@ -321,7 +324,11 @@ fn resolve(base: &str, href: &str) -> String {
         return href.to_string();
     }
     if let Some(rest) = href.strip_prefix("//") {
-        let scheme = if base.starts_with("https://") { "https" } else { "http" };
+        let scheme = if base.starts_with("https://") {
+            "https"
+        } else {
+            "http"
+        };
         return format!("{}://{}", scheme, rest);
     }
     if href.starts_with('/') {
@@ -514,7 +521,11 @@ async fn read_page(url: &str) -> Option<(StatusCode, String, String)> {
                 Err(_) => break,
             }
         }
-        Some((status, final_url, String::from_utf8_lossy(&body).to_string()))
+        Some((
+            status,
+            final_url,
+            String::from_utf8_lossy(&body).to_string(),
+        ))
     })
     .await
     .ok()
@@ -546,10 +557,7 @@ async fn lookup(base: &str) -> Result<Icon, String> {
             if status == StatusCode::OK {
                 let candidates = icon_links(&html);
                 if candidates.is_empty() {
-                    tracing::debug!(
-                        "icon {}: aucune balise icon dans la page",
-                        origin_of(&base)
-                    );
+                    tracing::debug!("icon {}: aucune balise icon dans la page", origin_of(&base));
                 }
                 for href in candidates {
                     let icon_url = resolve(&final_url, &href);
@@ -644,13 +652,22 @@ mod tests {
             resolve("http://host/app/", "https://cdn/logo.png"),
             "https://cdn/logo.png"
         );
-        assert_eq!(resolve("https://host/app/", "//cdn/logo.png"), "https://cdn/logo.png");
-        assert_eq!(resolve("http://host/app/", "/logo.png"), "http://host/logo.png");
+        assert_eq!(
+            resolve("https://host/app/", "//cdn/logo.png"),
+            "https://cdn/logo.png"
+        );
+        assert_eq!(
+            resolve("http://host/app/", "/logo.png"),
+            "http://host/logo.png"
+        );
     }
 
     #[test]
     fn the_type_is_guessed_from_the_extension() {
-        assert_eq!(content_type_from_extension("http://host/logo.png"), Some("image/png"));
+        assert_eq!(
+            content_type_from_extension("http://host/logo.png"),
+            Some("image/png")
+        );
         assert_eq!(
             content_type_from_extension("http://host/logo.svg?v=2"),
             Some("image/svg+xml")
@@ -669,7 +686,10 @@ mod tests {
 
     #[test]
     fn sniff_image_detects_common_formats() {
-        assert_eq!(sniff_image(&[0x89, b'P', b'N', b'G', 0x0D]), Some("image/png"));
+        assert_eq!(
+            sniff_image(&[0x89, b'P', b'N', b'G', 0x0D]),
+            Some("image/png")
+        );
         assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
         assert_eq!(sniff_image(b"GIF89a"), Some("image/gif"));
         assert_eq!(sniff_image(b"<svg xmlns=\"x\""), Some("image/svg+xml"));
@@ -678,7 +698,9 @@ mod tests {
 
     #[test]
     fn text_is_not_an_icon() {
-        assert!(looks_like_text(b"<!DOCTYPE html><html><body>x</body></html>"));
+        assert!(looks_like_text(
+            b"<!DOCTYPE html><html><body>x</body></html>"
+        ));
         assert!(!looks_like_text(&[0x89, b'P', b'N', b'G']));
     }
 

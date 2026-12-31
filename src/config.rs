@@ -408,7 +408,11 @@ impl CheckConfig {
         let (kind, target) = match self.kind.to_lowercase().as_str() {
             "tcp" => (
                 "tcp".to_string(),
-                format!("{}:{}", self.host.clone().unwrap_or_default(), self.port.unwrap_or(0)),
+                format!(
+                    "{}:{}",
+                    self.host.clone().unwrap_or_default(),
+                    self.port.unwrap_or(0)
+                ),
             ),
             "dns" => ("dns".to_string(), self.host.clone().unwrap_or_default()),
             _ => ("http".to_string(), self.url.clone().unwrap_or_default()),
@@ -463,7 +467,11 @@ impl Config {
     }
 
     fn discover() -> Option<(PathBuf, Config)> {
-        let candidates = ["proxydash.toml", "config.toml", "/etc/proxydash/proxydash.toml"];
+        let candidates = [
+            "proxydash.toml",
+            "config.toml",
+            "/etc/proxydash/proxydash.toml",
+        ];
         for candidate in candidates {
             let path = Path::new(candidate);
             if path.is_file() {
@@ -543,10 +551,10 @@ impl Config {
         if self.proxmox.endpoint.is_empty() {
             return Ok(());
         }
-        let has_token = !self.proxmox.token_id.trim().is_empty()
-            && !self.proxmox.secret.trim().is_empty();
-        let has_login = !self.proxmox.username.trim().is_empty()
-            && !self.proxmox.password.is_empty();
+        let has_token =
+            !self.proxmox.token_id.trim().is_empty() && !self.proxmox.secret.trim().is_empty();
+        let has_login =
+            !self.proxmox.username.trim().is_empty() && !self.proxmox.password.is_empty();
         if !has_token && !has_login {
             return Err(crate::error::AppError::Config(
                 "proxmox.token_id and proxmox.secret, or proxmox.username and proxmox.password, are required when an endpoint is set".to_string(),

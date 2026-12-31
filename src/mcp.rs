@@ -33,11 +33,7 @@ fn negotiate_protocol(requested: Option<&str>) -> String {
 }
 
 /// Point d'entree HTTP du serveur MCP.
-pub async fn handle(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+pub async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     // Un jeton peut etre exige pour le pilotage, comme sur les autres
     // ecritures de l'API.
     if let Err(failure) = crate::api::authorize(&state, &headers).await {
@@ -97,14 +93,12 @@ pub async fn handle(
             let resources = list_resources(&state).await;
             json!({ "resources": resources })
         }
-        "resources/read" => {
-            match read_resource(&state, &params).await {
-                Ok(contents) => contents,
-                Err(message) => {
-                    return jsonrpc_error(id, -32001, &message).into_response();
-                }
+        "resources/read" => match read_resource(&state, &params).await {
+            Ok(contents) => contents,
+            Err(message) => {
+                return jsonrpc_error(id, -32001, &message).into_response();
             }
-        }
+        },
         "prompts/list" => json!({ "prompts": [] }),
         "tools/call" => {
             let name = params
@@ -124,16 +118,14 @@ pub async fn handle(
             }
         }
         other => {
-            return jsonrpc_error(id, -32601, &format!("methode inconnue: {other}")).into_response();
+            return jsonrpc_error(id, -32601, &format!("methode inconnue: {other}"))
+                .into_response();
         }
     };
 
     (
         StatusCode::OK,
-        [(
-            header::CONTENT_TYPE,
-            "application/json; charset=utf-8",
-        )],
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
         Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
     )
         .into_response()
@@ -503,8 +495,14 @@ async fn call_tool(state: &AppState, name: &str, arguments: &Value) -> Result<Va
                 })
                 .collect();
             list.sort_by(|left, right| {
-                let a = left.get("start").and_then(|value| value.as_i64()).unwrap_or(0);
-                let b = right.get("start").and_then(|value| value.as_i64()).unwrap_or(0);
+                let a = left
+                    .get("start")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0);
+                let b = right
+                    .get("start")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0);
                 b.cmp(&a)
             });
             list.truncate(limit);
@@ -584,13 +582,7 @@ async fn call_tool(state: &AppState, name: &str, arguments: &Value) -> Result<Va
                 .ok_or_else(|| "vmid manquant".to_string())?;
             let action = string_arg(arguments, "action")?;
             const ALLOWED: [&str; 7] = [
-                "start",
-                "stop",
-                "shutdown",
-                "reboot",
-                "suspend",
-                "resume",
-                "reset",
+                "start", "stop", "shutdown", "reboot", "suspend", "resume", "reset",
             ];
             if !ALLOWED.contains(&action.as_str()) {
                 return Err(format!("action non autorisee: {action}"));
@@ -733,7 +725,6 @@ fn optional_string(value: &Value) -> Option<String> {
         None => None,
     }
 }
-
 
 #[cfg(test)]
 mod tests {

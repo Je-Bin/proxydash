@@ -154,7 +154,10 @@ fn render_widget(widget: &WidgetConfig) -> String {
     if let Some(auth) = &widget.auth {
         out.push_str(&format!("  auth = \"{}\"\n", escape(auth)));
     }
-    out.push_str(&format!("  interval_seconds = {}\n", widget.interval_seconds.max(10)));
+    out.push_str(&format!(
+        "  interval_seconds = {}\n",
+        widget.interval_seconds.max(10)
+    ));
     if widget.timeout_ms != 5000 {
         out.push_str(&format!("  timeout_ms = {}\n", widget.timeout_ms));
     }
@@ -225,7 +228,10 @@ pub fn render_service(service: &ServiceConfig) -> String {
     if service.verify_tls == Some(false) {
         out.push_str("verify_tls = false\n");
     }
-    out.push_str(&format!("interval_seconds = {}\n", service.interval_seconds.max(5)));
+    out.push_str(&format!(
+        "interval_seconds = {}\n",
+        service.interval_seconds.max(5)
+    ));
     if let Some(status) = service.expect_status {
         out.push_str(&format!("expect_status = {}\n", status));
     }
@@ -590,7 +596,10 @@ pub fn reorder(path: &Path, names: &[String]) -> Result<(), String> {
 
     let mut ordered: Vec<String> = Vec::new();
     for name in names {
-        if let Some(block) = blocks.iter().find(|block| service_name(block).as_deref() == Some(name.as_str())) {
+        if let Some(block) = blocks
+            .iter()
+            .find(|block| service_name(block).as_deref() == Some(name.as_str()))
+        {
             ordered.push(block.clone());
         }
     }
@@ -678,7 +687,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("proxydash-cfg2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("proxydash.toml");
-        let text = format!("{}{}", sample(), "[proxmox]\nendpoint = \"https://vieux\"\nsecret = \"x\"\n");
+        let text = format!(
+            "{}{}",
+            sample(),
+            "[proxmox]\nendpoint = \"https://vieux\"\nsecret = \"x\"\n"
+        );
         std::fs::write(&path, text).unwrap();
 
         let mut proxmox = ProxmoxConfig::default();
@@ -724,7 +737,8 @@ mod tests {
 
     #[test]
     fn un_point_de_controle_supprime_disparait() {
-        let dir = std::env::temp_dir().join(format!("proxydash-cfg-checks2-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("proxydash-cfg-checks2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("proxydash.toml");
         std::fs::write(&path, avec_checks()).unwrap();
