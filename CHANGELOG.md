@@ -4,10 +4,9 @@ All notable changes to Proxydash are documented in this file.
 
 ## 1.3.0 - 31 December 2026
 
-Seven improvements in one release: no more false outages, alerts that can be
-silenced and grouped, a configuration that can be exported and imported from
-the interface, 30 days of availability, a curve per widget, a CI, and
-something that watches the dashboard itself.
+Fewer false outages, alerts that can be silenced and grouped, a configuration
+that can be exported and imported from the interface, 30 days of availability,
+a curve per widget, a CI, and something that watches the dashboard itself.
 
 ### Fixes
 
@@ -46,7 +45,7 @@ something that watches the dashboard itself.
 
 ### Tests
 
-118 tests, 113 in 1.2.0.
+119 tests, 113 in 1.2.0.
 
 ## 1.2.0 - 31 December 2026
 
