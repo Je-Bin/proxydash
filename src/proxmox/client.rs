@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 use reqwest::header::{HeaderValue, AUTHORIZATION, COOKIE};
+use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 
 use crate::config::ProxmoxConfig;
@@ -70,12 +71,21 @@ impl From<&ProxmoxConfig> for ProxmoxCredentials {
     }
 }
 
+/// Duree de vie d'un ticket de session mis en cache.
+///
+/// Proxmox garde un ticket deux heures ; il est renouvele bien avant.
+const TICKET_TTL: Duration = Duration::from_secs(3600);
+
 #[derive(Clone)]
 pub struct ProxmoxClient {
     http: reqwest::Client,
     base: String,
     auth: String,
     credentials: ProxmoxCredentials,
+    /// Ticket de session en cours, avec son jeton CSRF et son instant
+    /// d'obtention. Sans ce cache, chaque appel de l'API renvoyait le mot
+    /// de passe du compte au cluster.
+    ticket: std::sync::Arc<tokio::sync::Mutex<Option<(String, String, std::time::Instant)>>>,
 }
 
 impl ProxmoxClient {
@@ -108,6 +118,7 @@ impl ProxmoxClient {
             base: credentials.endpoint.trim_end_matches('/').to_string(),
             auth,
             credentials: credentials.clone(),
+            ticket: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         })
     }
 
@@ -174,21 +185,73 @@ impl ProxmoxClient {
         Ok((ticket, csrf))
     }
 
+    /// Ticket de session, reutilise tant qu'il est valide.
+    async fn session_ticket(&self) -> Result<(String, String), AppError> {
+        {
+            let guard = self.ticket.lock().await;
+            if let Some((ticket, csrf, obtained_at)) = guard.as_ref() {
+                if obtained_at.elapsed() < TICKET_TTL {
+                    return Ok((ticket.clone(), csrf.clone()));
+                }
+            }
+        }
+        let (ticket, csrf) = self.login().await?;
+        let mut guard = self.ticket.lock().await;
+        *guard = Some((ticket.clone(), csrf.clone(), std::time::Instant::now()));
+        Ok((ticket, csrf))
+    }
+
+    /// Oublie le ticket en cache.
+    async fn forget_ticket(&self) {
+        let mut guard = self.ticket.lock().await;
+        *guard = None;
+    }
+
+    /// Envoie une requete a l'API, en renouvelant une seule fois le ticket
+    /// de session quand le cluster le refuse.
+    ///
+    /// Un ticket expire ou revoque (changement de mot de passe, session
+    /// fermee) repond 401 : sans ce renouvellement, le cache gardait un
+    /// ticket mort jusqu'a son expiration et tout le tableau de bord
+    /// affichait une erreur d'authentification.
+    async fn send(&self, method: Method, path: &str) -> Result<reqwest::Response, AppError> {
+        let url = format!("{}/api2/json{}", self.base, path);
+        let mode_ticket = self.auth.is_empty();
+        let mut nouvelle_authentification = false;
+
+        loop {
+            let mut request = self.http.request(method.clone(), &url);
+            if mode_ticket {
+                let (ticket, csrf) = self.session_ticket().await?;
+                request = request.header(COOKIE, format!("PVEAuthCookie={ticket}"));
+                if method == Method::POST {
+                    request = request.header("CSRFPreventionToken", csrf);
+                }
+            } else {
+                request = request.header(AUTHORIZATION, self.auth_value()?);
+            }
+
+            let response = request
+                .send()
+                .await
+                .map_err(|e| AppError::Proxmox(format!("{path}: {e}")))?;
+
+            let refusee = matches!(
+                response.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            );
+            if mode_ticket && refusee && !nouvelle_authentification {
+                nouvelle_authentification = true;
+                self.forget_ticket().await;
+                continue;
+            }
+            return Ok(response);
+        }
+    }
+
     /// Interroge une route de l'API et renvoie le champ data.
     pub async fn get_data<T: DeserializeOwned>(&self, path: &str) -> Result<T, AppError> {
-        let url = format!("{}/api2/json{}", self.base, path);
-        let mut request = self.http.get(&url);
-        if self.auth.is_empty() {
-            let (ticket, _) = self.login().await?;
-            request = request.header(COOKIE, format!("PVEAuthCookie={ticket}"));
-        } else {
-            request = request.header(AUTHORIZATION, self.auth_value()?);
-        }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|e| AppError::Proxmox(format!("{path}: {e}")))?;
+        let response = self.send(Method::GET, path).await?;
 
         let status = response.status();
         if !status.is_success() {
@@ -212,21 +275,7 @@ impl ProxmoxClient {
 
     /// Envoie une commande a une route de l'API.
     pub async fn post(&self, path: &str) -> Result<(), AppError> {
-        let url = format!("{}/api2/json{}", self.base, path);
-        let mut request = self.http.post(&url);
-        if self.auth.is_empty() {
-            let (ticket, csrf) = self.login().await?;
-            request = request
-                .header(COOKIE, format!("PVEAuthCookie={ticket}"))
-                .header("CSRFPreventionToken", csrf);
-        } else {
-            request = request.header(AUTHORIZATION, self.auth_value()?);
-        }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|e| AppError::Proxmox(format!("{path}: {e}")))?;
+        let response = self.send(Method::POST, path).await?;
 
         let status = response.status();
         if !status.is_success() {

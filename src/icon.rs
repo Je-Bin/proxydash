@@ -18,9 +18,26 @@ const MAX_ICON_BYTES: usize = 256 * 1024;
 /// Hard limit for the home page of an application.
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 /// Time limit for reading the home page of an application.
-const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(4);
+/// Time limit for downloading one icon candidate.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3);
+/// Hard limit for the whole lookup of one application.
+///
+/// Without it, an application that never answers kept the request open for
+/// the sum of every attempt (page + six fallbacks), which saturated the
+/// connections of the browser and blocked the other views of the dashboard.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(6);
 const CACHE_TTL: Duration = Duration::from_secs(12 * 3600);
+/// How long a failed lookup is remembered.
+///
+/// An application without an icon must not be probed again on every page
+/// load: the failure is kept for half an hour, then one more attempt is made.
+const FAILURE_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_CACHE_ENTRIES: usize = 512;
+/// Plafond en octets du cache d'icones.
+///
+/// 512 icones de 256 Kio feraient 128 Mio dans un conteneur de 2 Go.
+const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Icon {
@@ -36,6 +53,11 @@ struct Entry {
 #[derive(Clone, Default)]
 pub struct IconCache {
     entries: Arc<Mutex<HashMap<String, Entry>>>,
+    /// Lookups that failed, with the moment of the failure.
+    failures: Arc<Mutex<HashMap<String, Instant>>>,
+    /// One lock per key: concurrent requests for the same application share
+    /// a single lookup instead of starting one each.
+    in_flight: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl IconCache {
@@ -53,7 +75,68 @@ impl IconCache {
         Some(entry.icon.clone())
     }
 
+    /// True when a recent lookup already failed for this key.
+    pub fn is_missing(&self, key: &str) -> bool {
+        let Ok(mut guard) = self.failures.lock() else {
+            return false;
+        };
+        match guard.get(key) {
+            Some(stored_at) if stored_at.elapsed() <= FAILURE_TTL => true,
+            Some(_) => {
+                guard.remove(key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Remember that this key has no icon, so it is not probed again
+    /// immediately.
+    pub fn mark_missing(&self, key: &str) {
+        let Ok(mut guard) = self.failures.lock() else {
+            return;
+        };
+        if guard.len() >= MAX_CACHE_ENTRIES && !guard.contains_key(key) {
+            let oldest = guard
+                .iter()
+                .min_by_key(|(_, stored_at)| **stored_at)
+                .map(|(name, _)| name.clone());
+            if let Some(name) = oldest {
+                guard.remove(&name);
+            }
+        }
+        guard.insert(key.to_string(), Instant::now());
+    }
+
+    /// Wait for the lookup of this key that is already running, if any.
+    ///
+    /// The caller re-reads the cache once the guard is held: the first
+    /// request does the work, the others find its result.
+    pub async fn acquire(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let mutex = {
+            let mut guard = self
+                .in_flight
+                .lock()
+                .unwrap_or_else(|failure| failure.into_inner());
+            guard
+                .entry(key.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        mutex.lock_owned().await
+    }
+
+    /// Forget the lock of a key once its lookup is over.
+    pub fn release(&self, key: &str) {
+        if let Ok(mut guard) = self.in_flight.lock() {
+            guard.remove(key);
+        }
+    }
+
     pub fn put(&self, key: &str, icon: Icon) {
+        if let Ok(mut guard) = self.failures.lock() {
+            guard.remove(key);
+        }
         let Ok(mut guard) = self.entries.lock() else {
             return;
         };
@@ -74,6 +157,23 @@ impl IconCache {
                 stored_at: Instant::now(),
             },
         );
+        // Plafond en octets : les icones les plus anciennes sont retirees
+        // jusqu'a repasser sous la limite. Le calcul suit l'insertion, sinon
+        // la derniere icone entree pouvait depasser le plafond a elle seule.
+        let mut total: usize = guard.values().map(|entry| entry.icon.data.len()).sum();
+        while total > MAX_CACHE_BYTES {
+            let oldest = guard
+                .iter()
+                .min_by_key(|(_, entry)| entry.stored_at)
+                .map(|(name, entry)| (name.clone(), entry.icon.data.len()));
+            match oldest {
+                Some((name, size)) => {
+                    guard.remove(&name);
+                    total -= size;
+                }
+                None => break,
+            }
+        }
     }
 }
 
@@ -242,7 +342,7 @@ fn directory_of(url: &str) -> String {
 }
 
 /// True for the addresses that can be downloaded.
-fn is_http_url(url: &str) -> bool {
+pub(crate) fn is_http_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
@@ -299,7 +399,21 @@ fn content_type_of(response: &reqwest::Response) -> String {
         .to_string()
 }
 
+/// Download one icon candidate, under a time limit.
+///
+/// A candidate that never answers must not hold the whole lookup: the
+/// caller has a global deadline, and this keeps one attempt short.
 async fn download(url: &str) -> Option<Icon> {
+    match tokio::time::timeout(DOWNLOAD_TIMEOUT, download_inner(url)).await {
+        Ok(result) => result,
+        Err(_) => {
+            tracing::debug!("icon {}: delai depasse", origin_of(url));
+            None
+        }
+    }
+}
+
+async fn download_inner(url: &str) -> Option<Icon> {
     // Only real web addresses are followed: a file:// or data: link must
     // never be read.
     if !is_http_url(url) {
@@ -418,7 +532,16 @@ pub async fn fetch(_client: &reqwest::Client, service_url: &str) -> Result<Icon,
         return Err("adresse invalide".to_string());
     }
 
-    match read_page(&base).await {
+    // Delai global : la page et les chemins de repli sont essayes dans la
+    // limite de FETCH_TIMEOUT, jamais au-dela.
+    match tokio::time::timeout(FETCH_TIMEOUT, lookup(&base)).await {
+        Ok(result) => result,
+        Err(_) => Err("delai depasse".to_string()),
+    }
+}
+
+async fn lookup(base: &str) -> Result<Icon, String> {
+    match read_page(base).await {
         Some((status, final_url, html)) => {
             if status == StatusCode::OK {
                 let candidates = icon_links(&html);
@@ -590,6 +713,36 @@ mod tests {
         let mut data = Vec::new();
         assert!(append_capped(&mut data, b"abc", 8));
         assert_eq!(data, b"abc".to_vec());
+    }
+
+    #[test]
+    fn a_failed_lookup_is_remembered() {
+        let cache = IconCache::new();
+        assert!(!cache.is_missing("http://host"));
+        cache.mark_missing("http://host");
+        // Une application sans icone ne doit pas etre interrogee de nouveau
+        // a chaque affichage du tableau de bord.
+        assert!(cache.is_missing("http://host"));
+        assert!(cache.get("http://host").is_none());
+        // Un succes efface l'echec memorise.
+        cache.put("http://host", icon());
+        assert!(!cache.is_missing("http://host"));
+        assert!(cache.get("http://host").is_some());
+    }
+
+    #[test]
+    fn the_cache_stays_under_its_byte_limit() {
+        let cache = IconCache::new();
+        let grosse = Icon {
+            data: Arc::new(vec![0u8; MAX_ICON_BYTES]),
+            content_type: "image/png".to_string(),
+        };
+        for index in 0..100 {
+            cache.put(&format!("key-{index}"), grosse.clone());
+        }
+        let guard = cache.entries.lock().unwrap();
+        let total: usize = guard.values().map(|entry| entry.icon.data.len()).sum();
+        assert!(total <= MAX_CACHE_BYTES, "cache de {total} octets");
     }
 
     #[test]

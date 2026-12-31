@@ -2,7 +2,7 @@
 
 **Le remplacement de Dashy pour vos services auto-heberges — en Rust, dans un seul binaire de 3,4 Mo.**
 
-Version **1.0.7**, stable.
+Version **1.1.0**, stable.
 
 Proxydash est un tableau de bord de collectionneur comme Dashy : une tuile par application, des
 categories, une recherche, des favoris. Mais ecrit en Rust, l'interface est integree a
@@ -426,8 +426,12 @@ passe d'application, cles d'API, jetons Home Assistant.
 - `server.basic_auth` : une authentification HTTP basic pour toute
   l'interface. C'est la protection recommandee sur un reseau partage.
 - La liste des applications renvoyee par l'API **expurge** les secrets : le
-  mot de passe d'authentification, le jeton Home Assistant et la cle d'API
-  de version ne quittent jamais le serveur.
+  mot de passe d'authentification, le jeton Home Assistant, la cle d'API
+  de version et les secrets des widgets (en-tete et authentification) ne
+  quittent jamais le serveur.
+- La route `/api/icon` n'interroge que les applications declarees dans la
+  configuration : elle ne peut pas servir de relais vers une autre adresse
+  du reseau interne.
 - Les certificats TLS sont **verifies** par defaut. Une application servie
   avec un certificat auto-signe se declare explicitement :
   `verify_tls = false` dans son bloc.
@@ -505,15 +509,19 @@ machine. Ne l'utilisez que sur demande explicite.
 | `GET /api/report` | rapport de disponibilite du mois |
 | `GET /api/report.csv` | le meme rapport, en CSV |
 | `GET /api/services/{nom}/heatmap` | grille de disponibilite, en heures |
-| `GET /api/config` | configuration complete de la machine |
+| `GET /api/config` | chemin du fichier de configuration et droit d'ecriture |
 | `GET /api/config/services` | applications declarees, sans leurs secrets |
 | `POST /api/config/services` | ajoute une application |
-| `PUT /api/config/services/{nom}` | modifie une application |
+| `PUT /api/config/services/{nom}` | modifie une application, champ par champ : un champ absent est conserve, un champ a `null` est efface |
 | `DELETE /api/config/services/{nom}` | supprime une application |
 | `POST /api/config/services/order` | fixe l'ordre d'affichage |
-| `GET /api/icon?url=...` | favicon d'une application, recupere et mis en cache |
+| `GET /api/icon?url=...` | favicon d'une application declaree, recupere et mis en cache |
 | `GET /api/nodes` | noeuds Proxmox |
+| `GET /api/nodes/{node}/journal` | journal systeme d'un noeud |
 | `GET /api/guests` | VM et conteneurs |
+| `GET /api/guests/{kind}/{vmid}/config` | configuration d'une machine |
+| `GET /api/proxmox/status` | etat de la connexion au cluster |
+| `GET /api/health` | sonde de vie du serveur |
 | `GET /api/events` | flux SSE (services, taches, etats) |
 | `POST /api/guests/{kind}/{vmid}/{action}` | demarrer / stopper / redemarrer |
 | `POST /api/proxmox/test` | verifie des identifiants sans rien enregistrer |

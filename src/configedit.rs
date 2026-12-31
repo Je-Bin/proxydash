@@ -29,6 +29,20 @@ fn write_lock() -> MutexGuard<'static, ()> {
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     let temporary = path.with_extension("toml.tmp");
     std::fs::write(&temporary, content).map_err(|e| e.to_string())?;
+
+    // Le fichier de configuration porte des secrets : il garde les
+    // permissions de l'original (0600 en production). Le fichier temporaire
+    // est cree avec le umask par defaut, souvent 0644, et le renommage
+    // remplacait l'inode d'origine.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o777)
+            .unwrap_or(0o600);
+        let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode));
+    }
+
     match std::fs::rename(&temporary, path) {
         Ok(()) => Ok(()),
         Err(failure) => {
@@ -65,8 +79,62 @@ fn tidy(text: &str) -> String {
     out
 }
 
+/// Echappe une valeur pour une chaine TOML.
+///
+/// Les caracteres de controle sont echappes aussi : un saut de ligne ecrit
+/// tel quel cassait le fichier de configuration, et l'application demarrait
+/// ensuite en mode demonstration, sans aucune tuile.
 fn escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                out.push_str(&format!("\\u{:04X}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Relit une valeur TOML echappee par `escape`.
+fn unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut characters = value.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            out.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('u') => {
+                let hex: String = characters.by_ref().take(4).collect();
+                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    Some(decoded) => out.push(decoded),
+                    None => {
+                        out.push_str("\\u");
+                        out.push_str(&hex);
+                    }
+                }
+            }
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn render_widget(widget: &WidgetConfig) -> String {
@@ -195,7 +263,15 @@ fn service_name(block: &str) -> Option<String> {
     for line in block.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("name = ") {
-            return Some(rest.trim().trim_matches('"').to_string());
+            let value = rest.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .unwrap_or(value);
+            // Un nom contenant un guillemet echappe doit etre retrouve :
+            // sinon la modification ajoutait un second bloc au lieu de
+            // remplacer le premier.
+            return Some(unescape(value));
         }
     }
     None
@@ -255,17 +331,72 @@ fn split(text: &str) -> (String, Vec<String>) {
     (preamble, blocks)
 }
 
+/// Verifie que le fichier reste un TOML valide avant de l'ecrire.
+///
+/// Une valeur mal echappee ne doit jamais atteindre le disque : le fichier
+/// illisible ferait demarrer l'application en mode demonstration, sans
+/// aucune tuile.
+fn validate(text: &str) -> Result<(), String> {
+    toml::from_str::<toml::Value>(text)
+        .map(|_| ())
+        .map_err(|e| format!("configuration resultante invalide: {e}"))
+}
+
+/// Conserve les commentaires du bloc remplace.
+///
+/// Le bloc est reecrit a partir de la configuration : les annotations de
+/// l'utilisateur, y compris des reglages commentes, doivent rester avec
+/// leur application.
+fn attach_comments(rendered: &str, ancien: &str) -> String {
+    let commentaires: Vec<&str> = ancien
+        .lines()
+        .map(str::trim)
+        .filter(|ligne| ligne.starts_with('#'))
+        .collect();
+    if commentaires.is_empty() {
+        return rendered.to_string();
+    }
+    let mut out = String::new();
+    let mut insere = false;
+    for ligne in rendered.lines() {
+        out.push_str(ligne);
+        out.push('\n');
+        if !insere && ligne.trim() == "[[services]]" {
+            for commentaire in &commentaires {
+                out.push_str(commentaire);
+                out.push('\n');
+            }
+            insere = true;
+        }
+    }
+    out
+}
+
 /// Add or replace a service, keeping the rest of the file untouched.
 pub fn upsert(path: &Path, service: &ServiceConfig) -> Result<(), String> {
+    upsert_renamed(path, service, None)
+}
+
+/// Ajoute ou remplace une application.
+///
+/// `previous_name` designe le bloc a remplacer quand l'application change
+/// de nom : sans lui, un renommage ajoutait un second bloc au lieu de
+/// renommer le premier.
+pub fn upsert_renamed(
+    path: &Path,
+    service: &ServiceConfig,
+    previous_name: Option<&str>,
+) -> Result<(), String> {
     let _guard = write_lock();
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let (preamble, mut blocks) = split(&text);
     let rendered = render_service(service);
 
+    let cible = previous_name.unwrap_or(service.name.as_str());
     let mut replaced = false;
     for block in blocks.iter_mut() {
-        if service_name(block).as_deref() == Some(service.name.as_str()) {
-            *block = rendered.clone();
+        if service_name(block).as_deref() == Some(cible) {
+            *block = attach_comments(&rendered, block);
             replaced = true;
             break;
         }
@@ -278,7 +409,9 @@ pub fn upsert(path: &Path, service: &ServiceConfig) -> Result<(), String> {
     for block in blocks {
         out.push_str(&block);
     }
-    write_atomic(path, &tidy(&out))
+    let out = tidy(&out);
+    validate(&out)?;
+    write_atomic(path, &out)
 }
 
 /// Ecrit ou met a jour la section [proxmox] du fichier de configuration.
@@ -305,9 +438,13 @@ pub fn set_proxmox(path: &Path, proxmox: &ProxmoxConfig) -> Result<(), String> {
 
         if skipping {
             if skipping_comment {
-                // Un bloc commente : il se termine a la premiere ligne
-                // qui n'est pas un commentaire.
-                if !trimmed.starts_with('#') {
+                // Un bloc commente se termine a la premiere ligne qui n'est
+                // pas un commentaire, ou au prochain en-tete de table
+                // commente : sinon la section commentee qui suivait, et sa
+                // documentation, disparaissaient du fichier.
+                let en_tete_commente = trimmed.starts_with('#')
+                    && is_table_header(trimmed.trim_start_matches('#').trim());
+                if !trimmed.starts_with('#') || en_tete_commente {
                     skipping = false;
                     skipping_comment = false;
                     kept.push(line);
@@ -334,6 +471,7 @@ pub fn set_proxmox(path: &Path, proxmox: &ProxmoxConfig) -> Result<(), String> {
     result.push('\n');
     result.push_str(&block);
 
+    validate(&result)?;
     write_atomic(path, &result)
 }
 

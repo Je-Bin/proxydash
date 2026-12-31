@@ -225,6 +225,16 @@ fn detection_cache() -> &'static Mutex<HashMap<String, (VersionInfo, std::time::
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Oublie la version mise en cache d'une application.
+///
+/// Sa configuration vient de changer : la version doit etre relue au lieu
+/// de rester affichee jusqu'a une heure de plus.
+pub fn forget(name: &str) {
+    if let Ok(mut cache) = detection_cache().lock() {
+        cache.remove(name);
+    }
+}
+
 /// Duree de vie d'une version publiee recoverye depuis GitHub.
 const UPSTREAM_TTL: Duration = Duration::from_secs(6 * 3600);
 
@@ -308,7 +318,13 @@ async fn fetch_latest_atom(client: &reqwest::Client, repo: &str) -> Option<Strin
     if !response.status().is_success() {
         return None;
     }
-    let body = response.text().await.ok()?;
+    let body = crate::services::read_body_limited(
+        response,
+        Duration::from_secs(10),
+        crate::services::MAX_BODY_BYTES,
+    )
+    .await
+    .ok()?;
     let debut = body.find("<entry>")?;
     let titre = body[debut..].find("<title>")? + debut + "<title>".len();
     let fin = body[titre..].find("</title>")? + titre;
@@ -850,7 +866,13 @@ async fn fetch_text_version(
     if !response.status().is_success() {
         return None;
     }
-    let body = response.text().await.ok()?;
+    let body = crate::services::read_body_limited(
+        response,
+        Duration::from_secs(10),
+        crate::services::MAX_BODY_BYTES,
+    )
+    .await
+    .ok()?;
     extract_version_from_text(&body)
 }
 
@@ -877,7 +899,15 @@ pub async fn detect_with_html(
     } else {
         match tokio::time::timeout(timeout, client.get(&base).send()).await {
             // Une page d'erreur ne doit pas fournir une fausse version.
-            Ok(Ok(response)) if response.status().is_success() => response.text().await.ok(),
+            Ok(Ok(response)) if response.status().is_success() => {
+                crate::services::read_body_limited(
+                    response,
+                    timeout,
+                    crate::services::MAX_BODY_BYTES,
+                )
+                .await
+                .ok()
+            }
             _ => None,
         }
     };

@@ -34,6 +34,11 @@ pub struct AppState {
     pub services: Arc<RwLock<Vec<ServiceState>>>,
     pub guest_states: Arc<RwLock<HashMap<(String, u64), String>>>,
     pub icons: crate::icon::IconCache,
+    /// Derniere liste des machines du cluster, partagee par le moniteur et
+    /// le suiveur d'invites : sans ce cache, le cluster etait interroge
+    /// toutes les trois secondes pour la meme information.
+    pub guest_cache:
+        Arc<tokio::sync::Mutex<Option<(std::time::Instant, Vec<crate::proxmox::types::Guest>)>>>,
     /// History of the outages, one entry per incident.
     pub incidents: Arc<RwLock<Vec<Incident>>>,
     pub http: reqwest::Client,
@@ -173,6 +178,7 @@ impl AppState {
             services: Arc::new(RwLock::new(services)),
             guest_states: Arc::new(RwLock::new(HashMap::new())),
             icons: crate::icon::IconCache::new(),
+            guest_cache: Arc::new(tokio::sync::Mutex::new(None)),
             incidents: Arc::new(RwLock::new(Vec::new())),
             http: strict,
             http_insecure: permissive,
@@ -192,6 +198,25 @@ impl AppState {
             .read()
             .map(|guard| guard.clone())
             .unwrap_or_else(|_| Backend::unavailable())
+    }
+
+    /// Machines du cluster, relues seulement quand le cache a expire.
+    pub async fn guests_cached(
+        &self,
+        ttl: Duration,
+    ) -> Result<Vec<crate::proxmox::types::Guest>, AppError> {
+        {
+            let guard = self.guest_cache.lock().await;
+            if let Some((at, guests)) = guard.as_ref() {
+                if at.elapsed() < ttl {
+                    return Ok(guests.clone());
+                }
+            }
+        }
+        let guests = self.backend().guests().await?;
+        let mut guard = self.guest_cache.lock().await;
+        *guard = Some((std::time::Instant::now(), guests.clone()));
+        Ok(guests)
     }
 
     /// Remplace le backend Proxmox, par exemple apres une connexion.
@@ -234,8 +259,9 @@ impl AppState {
         };
         let config = crate::config::Config::from_file(&path)
             .map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
+        // apply_config reconstruit deja le backend : le faire ici une
+        // seconde fois creait deux clients HTTP a chaque rechargement.
         self.apply_config(std::sync::Arc::new(config)).await;
-        self.rebuild_backend().await;
         Ok(())
     }
 
@@ -265,6 +291,28 @@ impl AppState {
             configs = crate::proxmox::demo::demo_services();
         }
 
+        // Une application dont la facon de lire la version change doit
+        // etre relue : sinon l'ancienne version restait affichee jusqu'a
+        // une heure apres la modification.
+        {
+            let previous = self.service_configs.read().await.clone();
+            for cfg in &configs {
+                let changed = match previous.iter().find(|old| old.name == cfg.name) {
+                    Some(old) => {
+                        old.version_url != cfg.version_url
+                            || old.version_path != cfg.version_path
+                            || old.version_header != cfg.version_header
+                            || old.url != cfg.url
+                            || old.target != cfg.target
+                    }
+                    None => true,
+                };
+                if changed {
+                    crate::version::forget(&cfg.name);
+                }
+            }
+        }
+
         {
             let mut guard = self.services.write().await;
             let mut rebuilt: Vec<ServiceState> = Vec::new();
@@ -277,9 +325,20 @@ impl AppState {
                     entry.ok_count = previous.ok_count;
                     entry.total_count = previous.total_count;
                     entry.history = previous.history.clone();
+                    // Les seaux de disponibilite font le heatmap et le
+                    // rapport mensuel : sans cette copie, chaque
+                    // modification d'une tuile les remettait a zero.
+                    entry.buckets = previous.buckets.clone();
                     entry.last_check = previous.last_check;
-                    for (index, widget) in entry.widgets.iter_mut().enumerate() {
-                        if let Some(old) = previous.widgets.get(index) {
+                    // Les valeurs sont reprises par libelle : par position,
+                    // un widget supprime ou deplace affichait la valeur
+                    // d'un autre.
+                    for widget in entry.widgets.iter_mut() {
+                        if let Some(old) = previous
+                            .widgets
+                            .iter()
+                            .find(|candidate| candidate.label == widget.label)
+                        {
                             widget.value = old.value.clone();
                             widget.error = old.error.clone();
                         }
@@ -452,7 +511,7 @@ impl AppState {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
-            let guests = match self.backend().guests().await {
+            let guests = match self.guests_cached(Duration::from_secs(5)).await {
                 Ok(g) => g,
                 Err(e) => {
                     tracing::debug!("guest watch failed: {e}");

@@ -137,16 +137,16 @@ fn build(config: &NotifyConfig, service: &str, status: &str, title: &str, messag
     } else {
         vec!["white_check_mark".to_string()]
     };
-    let summary: String = format!("{} : {}", title, message)
-        .chars()
-        .take(MAX_MESSAGE_CHARS)
-        .collect();
+    // La troncature vaut pour tous les gabarits : le resume quotidien peut
+    // depasser la limite acceptee par un serveur de notification.
+    let limiter = |texte: &str| -> String { texte.chars().take(MAX_MESSAGE_CHARS).collect() };
+    let summary = limiter(&format!("{} : {}", title, message));
 
     match config.template.to_lowercase().as_str() {
         "ntfy" => Body::Ntfy {
             topic: config.topic.clone(),
             title: title.to_string(),
-            message: message.to_string(),
+            message: limiter(message),
             priority,
             tags,
         },
@@ -154,12 +154,12 @@ fn build(config: &NotifyConfig, service: &str, status: &str, title: &str, messag
         "discord" => Body::Content { content: summary },
         "gotify" => Body::Gotify {
             title: title.to_string(),
-            message: message.to_string(),
+            message: limiter(message),
             priority,
         },
         _ => Body::Generic {
             title: title.to_string(),
-            message: message.to_string(),
+            message: limiter(message),
             service: service.to_string(),
             status: status.to_string(),
             timestamp: crate::state::now_ts(),

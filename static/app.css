@@ -202,7 +202,9 @@ kbd {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 228px minmax(0, 1fr);
+  /* 272 px : les libelles les plus longs (« Gestion des applications »)
+     tenaient sur 104 px et etaient tronques par une ellipse. */
+  grid-template-columns: 272px minmax(0, 1fr);
   gap: 22px;
   max-width: 1720px;
   margin: 0 auto;
@@ -235,7 +237,7 @@ kbd {
 
 .nav-item {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 10px 40px;
+  grid-template-columns: 16px minmax(0, 1fr) 10px 34px;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -1124,7 +1126,10 @@ body.kiosk .view[hidden] { display: none; }
   .filters-row select, .month-input { flex: 1; min-width: 130px; }
   .view-head input[type="search"] { width: 100%; }
   .compact-row { grid-template-columns: 22px 1fr auto; gap: 8px; }
-  .compact-row .num:nth-of-type(n + 2) { display: none; }
+  /* Seule la disponibilite reste visible : `:nth-of-type` comptait les span
+     freres et masquait les cinq colonnes numeriques. */
+  .compact-row .num { display: none; }
+  .compact-row .num.avail { display: block; }
   .report-row { grid-template-columns: 1fr 90px 70px; }
   .report-row .num:nth-of-type(n + 3) { display: none; }
   .report-row.header { display: none; }

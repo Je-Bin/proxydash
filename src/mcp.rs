@@ -447,7 +447,11 @@ async fn call_tool(state: &AppState, name: &str, arguments: &Value) -> Result<Va
             let path = config_path(state).await?;
             let existing = read_service_config(state, &wanted).await?;
             let updated = service_from_arguments(arguments, Some(existing))?;
-            crate::configedit::upsert(&path, &updated).map_err(|e| e.to_string())?;
+            // Un renommage doit remplacer le bloc de l'ancien nom, sinon la
+            // tuile etait dupliquee.
+            let previous = (updated.name != wanted).then(|| wanted.clone());
+            crate::configedit::upsert_renamed(&path, &updated, previous.as_deref())
+                .map_err(|e| e.to_string())?;
             state.reload_from_disk().await.map_err(|e| e.to_string())?;
             Ok(json!({ "ok": true, "name": updated.name }))
         }

@@ -23,8 +23,9 @@
     data: null,
     settings: { theme: 'dark', accent: 'indigo', density: 'comfortable', notifications: false, refresh: 0, contrast: 'normal' },
     viewMode: 'grid',
-    visibleServices: [],
     incidents: [],
+    incidentsError: '',
+    editing: null,
     configWritable: false,
     configPath: '',
     configServices: [],
@@ -271,9 +272,12 @@
   function updateThemeButton() {
     const button = $('#theme-btn');
     if (!button) return;
-    const dark = state.settings.theme !== 'light';
+    /* En mode auto, l'icone suit le theme reellement applique : sinon le
+       bouton affichait toujours le soleil, meme sur un tableau de bord clair. */
+    const dark = effectiveTheme() === 'dark';
     button.innerHTML = dark ? SUN_ICON : MOON_ICON;
-    button.title = dark ? 'Passer en theme clair' : 'Passer en theme sombre';
+    const suffixe = state.settings.theme === 'auto' ? ' (theme auto)' : '';
+    button.title = (dark ? 'Passer en theme clair' : 'Passer en theme sombre') + suffixe;
   }
 
   function syncSettingsUi() {
@@ -340,6 +344,7 @@
     const dot = health ? '<span class="dot ' + escapeHtml(health) + '"></span>' : '';
     return (
       '<button class="nav-item' + (active ? ' active' : '') + '" data-nav="' + escapeHtml(String(id)) + '"' +
+      ' title="' + escapeHtml(label) + '"' +
       (color ? ' style="--cat:' + safeColor(color) + '"' : '') + '>' +
       '<span class="ico">' + escapeHtml(icon) + '</span>' +
       '<span>' + escapeHtml(label) + '</span>' +
@@ -612,7 +617,6 @@
       return ia - ib;
     });
 
-    state.visibleServices = list;
     const gridMode = state.viewMode !== 'list';
     $('#apps-groups').hidden = !gridMode;
     $('#apps-list').hidden = gridMode;
@@ -711,7 +715,7 @@
                 '<small>' + escapeHtml(service.group || '') + '</small></span>' +
                 '<span class="num">' + escapeHtml(service.description || '') + '</span>' +
                 '<span class="num">' + (latencyValue === null ? '—' : latencyValue + ' ms') + '</span>' +
-                '<span class="num">' + (uptimeValue === null ? '—' : uptimeValue.toFixed(1) + ' %') + '</span>' +
+                '<span class="num avail">' + (uptimeValue === null ? '—' : uptimeValue.toFixed(1) + ' %') + '</span>' +
                 '<span class="num">' + version + update + '</span>' +
                 '<span class="num">' + (service.url ? escapeHtml(service.url.replace(/^https?:\/\//, '')) : '—') + '</span>' +
                 '</div>'
@@ -1037,15 +1041,21 @@
       state.offline = false;
       setLive('ok', 'en direct');
       render();
-      schedulePoll();
       apiFetch('/api/incidents')
-        .then((answer) => answer.json())
-        .then((incidents) => {
+        .then(async (answer) => {
+          const incidents = await answer.json().catch(() => []);
+          if (!answer.ok) throw new Error(errorMessage(incidents, answer.status));
           state.incidents = Array.isArray(incidents) ? incidents : [];
+          state.incidentsError = '';
           renderNav();
           if (state.view === 'incidents') renderIncidents();
         })
-        .catch(() => {});
+        .catch((err) => {
+          /* Une erreur de lecture ne doit pas ressembler a une absence
+             d'incident : l'etat vide serait lu comme « aucune panne ». */
+          state.incidentsError = err.message;
+          if (state.view === 'incidents') renderIncidents();
+        });
     } catch (err) {
       setLive('ko', 'hors ligne');
       /* un seul toast par coupure, pas un a chaque sondage. */
@@ -1053,6 +1063,11 @@
         state.offline = true;
         toast('ko', 'Connexion au serveur perdue', err.message);
       }
+    } finally {
+      /* Le sondage est reprogramme meme apres un echec : sinon un premier
+         chargement rate laissait le tableau de bord vide jusqu'a un
+         rechargement manuel de la page. */
+      schedulePoll();
     }
   }
 
@@ -1256,6 +1271,9 @@
   async function openGuestDrawer(kind, vmid) {
     const guest = findGuest(kind, vmid);
     if (!guest) return;
+    /* Jeton d'annulation : une reponse tardive ne doit pas ecraser le
+       contenu d'un autre tiroir ouvert entre-temps. */
+    const token = ++state.drawerToken;
     $('#drawer-title').textContent = guest.name || ('Machine ' + vmid);
     $('#drawer-body').innerHTML = '<p class="hint">Chargement de la configuration...</p>';
     rememberFocus();
@@ -1302,6 +1320,7 @@
       configHtml = '<p class="hint">Configuration indisponible: ' + escapeHtml(err.message) + '</p>';
     }
 
+    if (token !== state.drawerToken) return;
     $('#drawer-body').innerHTML =
       '<div class="detail-grid">' +
       details
@@ -1318,6 +1337,7 @@
   async function openNodeDrawer(name) {
     const node = ((state.data && state.data.nodes) || []).find((entry) => entry.node === name);
     if (!node) return;
+    const token = ++state.drawerToken;
     $('#drawer-title').textContent = 'Noeud ' + name;
     $('#drawer-body').innerHTML = '<p class="hint">Chargement...</p>';
     rememberFocus();
@@ -1339,19 +1359,23 @@
     ];
 
     let logs = [];
+    let journalError = '';
     try {
       const response = await apiFetch(
         '/api/nodes/' + encodeURIComponent(name) + '/journal?limit=30',
       );
-      if (response.ok) {
-        const payload = await response.json();
-        logs = payload.entries || [];
-      }
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(errorMessage(payload, response.status));
+      logs = payload.entries || [];
     } catch (err) {
       logs = [];
+      journalError = err.message;
     }
 
-    const logHtml = logs.length
+    /* Une erreur de lecture ne doit pas etre presentee comme un journal vide. */
+    const logHtml = journalError
+      ? '<p class="hint">Journal indisponible : ' + escapeHtml(journalError) + '</p>'
+      : logs.length
       ? '<div class="journal">' +
         logs
           .map(
@@ -1363,6 +1387,7 @@
         '</div>'
       : '<p class="hint">Aucun journal disponible pour ce noeud.</p>';
 
+    if (token !== state.drawerToken) return;
     $('#drawer-body').innerHTML =
       '<div class="detail-grid">' +
       details
@@ -1785,7 +1810,9 @@
 
     $('#search-btn').addEventListener('click', openPalette);
     $('#theme-btn').addEventListener('click', () => {
-      state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+      /* Le basculement part du theme affiche : en mode auto, il choisit
+         explicitement l'autre theme au lieu d'abandonner le mode auto. */
+      state.settings.theme = effectiveTheme() === 'dark' ? 'light' : 'dark';
       applySettings();
     });
     $('#settings-btn').addEventListener('click', () => openSettings(false));
@@ -1860,6 +1887,9 @@
         event.preventDefault();
         runPaletteItem(state.palette.items[state.palette.index]);
       } else if (event.key === 'Escape') {
+        /* Sans cela, le gestionnaire du document voyait la palette fermee
+           et fermait aussi le tiroir ouvert derriere. */
+        event.stopPropagation();
         closePalette();
       }
     });
@@ -2024,7 +2054,9 @@
         return;
       }
       if (key === 't') {
-        state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+        /* Le basculement part du theme affiche : en mode auto, il choisit
+         explicitement l'autre theme au lieu d'abandonner le mode auto. */
+      state.settings.theme = effectiveTheme() === 'dark' ? 'light' : 'dark';
         applySettings();
         return;
       }
@@ -2055,13 +2087,21 @@
       const incidents = await response.json().catch(() => []);
       if (!response.ok) throw new Error(errorMessage(incidents, response.status));
       state.incidents = Array.isArray(incidents) ? incidents : [];
+      state.incidentsError = '';
     } catch (err) {
       state.incidents = [];
+      state.incidentsError = err.message;
     }
     renderIncidents();
   }
 
   function renderIncidents() {
+    if (state.incidentsError) {
+      $('#incidents-sub').textContent = 'lecture impossible';
+      $('#incidents-list').innerHTML =
+        '<p class="empty">Impossible de lire les incidents : ' + escapeHtml(state.incidentsError) + '</p>';
+      return;
+    }
     const list = state.incidents.slice().sort((a, b) => b.start - a.start);
     const open = list.filter((incident) => !incident.end).length;
     const totalDown = list.reduce((sum, incident) => sum + (incident.duration || 0), 0);
@@ -2095,6 +2135,9 @@
       const services = await response.json().catch(() => []);
       if (!response.ok) throw new Error(errorMessage(services, response.status));
       const rows = Array.isArray(services) ? services : [];
+      /* Le formulaire d'edition lit cette liste : elle doit suivre les
+         enregistrements, sinon il rouvrait les valeurs d'avant. */
+      state.configServices = rows;
       $('#manage-sub').textContent = state.configWritable
         ? state.configPath
         : 'configuration non modifiable (' + (state.configPath || 'sans fichier') + ')';
@@ -2149,6 +2192,11 @@
   }
 
   async function saveServiceForm() {
+    /* Seuls les champs du formulaire sont envoyes : le serveur fusionne la
+       requete avec l'application existante. Envoyer `widgets: []`, `tags: []`
+       ou `auth: null` effaçait les widgets, les tags et l'authentification
+       de l'application modifiee. Un champ vide est envoye a `null` pour
+       rester effacable. */
     const payload = {
       name: $('#f-name').value.trim(),
       url: $('#f-url').value.trim() || null,
@@ -2160,12 +2208,6 @@
       interval_seconds: Number($('#f-interval').value) || 60,
       version_url: $('#f-version-url').value.trim() || null,
       notify: $('#f-notify').value !== 'false',
-      version_path: null,
-      version_header: null,
-      update_path: null,
-      auth: null,
-      tags: [],
-      widgets: [],
     };
     if (!payload.name) {
       toast('ko', 'Nom manquant', 'Une application a besoin d\'un nom.');
@@ -2186,7 +2228,7 @@
       closeServiceForm();
       toast('ok', editing ? 'Application modifiee' : 'Application ajoutee', payload.name);
       await refresh();
-      loadManage();
+      await loadManage();
     } catch (err) {
       toast('ko', 'Echec de l\'enregistrement', err.message);
     }
@@ -2202,7 +2244,7 @@
       if (!response.ok) throw new Error(errorMessage(result, response.status));
       toast('ok', 'Application supprimee', name);
       await refresh();
-      loadManage();
+      await loadManage();
     } catch (err) {
       toast('ko', 'Suppression impossible', err.message);
     }

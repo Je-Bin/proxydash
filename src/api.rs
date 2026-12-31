@@ -452,6 +452,33 @@ struct IconQuery {
 }
 
 /// Serve the favicon of an application, fetched and cached by the server.
+/// Reponse d'une icone servie depuis le cache.
+fn icon_response(found: crate::icon::Icon) -> Response {
+    let content_type = found.content_type.clone();
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
+        ],
+        found.data.to_vec(),
+    )
+        .into_response()
+}
+
+/// Reponse d'une application sans icone.
+///
+/// Le resultat negatif est mis en cache par le navigateur comme par le
+/// serveur : une application sans icone ne doit pas etre interrogee de
+/// nouveau a chaque affichage du tableau de bord.
+fn icon_missing() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CACHE_CONTROL, "public, max-age=1800")],
+        "icone introuvable",
+    )
+        .into_response()
+}
+
 async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQuery>) -> Response {
     let favicons = state.config.read().await.dashboard.favicons;
     if !favicons || state.backend().is_demo() {
@@ -463,36 +490,52 @@ async fn icon_endpoint(State(state): State<AppState>, Query(query): Query<IconQu
         return (StatusCode::BAD_REQUEST, "url invalide").into_response();
     }
 
-    if let Some(found) = state.icons.get(&key) {
-        return (
-            [
-                (header::CONTENT_TYPE, found.content_type.as_str()),
-                (header::CACHE_CONTROL, "public, max-age=86400"),
-            ],
-            found.data.to_vec(),
-        )
-            .into_response();
+    // Seules les applications declarees peuvent etre interrogees. Sans
+    // cette liste, la route emettait une requete vers n'importe quelle
+    // adresse joignable depuis le serveur, alors que les lectures sont
+    // libres : le tableau de bord devenait un relais vers le reseau
+    // interne.
+    let declaree = {
+        let services = state.service_configs.read().await;
+        services.iter().any(|service| {
+            [service.url.as_deref(), service.target.as_deref(), service.icon.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|valeur| crate::icon::is_http_url(valeur))
+                .any(|valeur| crate::icon::base_url(valeur) == key)
+        })
+    };
+    if !declaree {
+        return (StatusCode::BAD_REQUEST, "application non declaree").into_response();
     }
 
-    match crate::icon::fetch(&state.http, &key).await {
-        Ok(found) => {
-            let content_type = found.content_type.clone();
-            let data = found.data.clone();
-            state.icons.put(&key, found);
-            (
-                [
-                    (header::CONTENT_TYPE, content_type.as_str()),
-                    (header::CACHE_CONTROL, "public, max-age=86400"),
-                ],
-                data.to_vec(),
-            )
-                .into_response()
-        }
-        Err(e) => {
-            tracing::debug!("icon {key}: {e}");
-            (StatusCode::NOT_FOUND, "icone introuvable").into_response()
-        }
+    if let Some(found) = state.icons.get(&key) {
+        return icon_response(found);
     }
+    if state.icons.is_missing(&key) {
+        return icon_missing();
+    }
+
+    // Une seule recherche par application : les requetes concurrentes
+    // attendent celle qui est en cours au lieu d'en lancer une chacune.
+    let _flight = state.icons.acquire(&key).await;
+    let response = match state.icons.get(&key) {
+        Some(found) => icon_response(found),
+        None if state.icons.is_missing(&key) => icon_missing(),
+        None => match crate::icon::fetch(&state.http, &key).await {
+            Ok(found) => {
+                state.icons.put(&key, found.clone());
+                icon_response(found)
+            }
+            Err(e) => {
+                state.icons.mark_missing(&key);
+                tracing::debug!("icon {key}: {e}");
+                icon_missing()
+            }
+        },
+    };
+    state.icons.release(&key);
+    response
 }
 
 
@@ -533,6 +576,19 @@ async fn config_services(State(state): State<AppState>) -> Result<Json<Value>, A
             object.remove("auth");
             object.remove("ha_token");
             object.remove("version_header");
+            // Les widgets portent leurs propres secrets : un en-tete ou une
+            // authentification de widget ne doit jamais quitter le serveur.
+            if let Some(widgets) = object
+                .get_mut("widgets")
+                .and_then(|value| value.as_array_mut())
+            {
+                for widget in widgets {
+                    if let Some(widget) = widget.as_object_mut() {
+                        widget.remove("auth");
+                        widget.remove("header");
+                    }
+                }
+            }
         }
         list.push(redacted);
     }
@@ -555,20 +611,71 @@ async fn create_service(
     Ok(Json(json!({ "ok": true, "name": service.name })))
 }
 
+/// Modifie une application, champ par champ.
+///
+/// Seuls les champs presents dans la requete changent : le reste de
+/// l'application est conserve. Sans cette fusion, un client qui n'envoie
+/// qu'une partie des champs (le formulaire de l'interface, par exemple)
+/// effaçait les widgets, les tags, le jeton Home Assistant, l'hote Proxmox
+/// et les reglages de sonde de l'application modifiee. Un champ envoye
+/// explicitement a `null` est efface.
 async fn update_service(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(name): Path<String>,
-    Json(service): Json<crate::config::ServiceConfig>,
+    Json(patch): Json<Map<String, Value>>,
 ) -> Result<Json<Value>, AppError> {
     authorize(&state, &headers).await?;
     let path = { state.config.read().await.source_path.clone() }
         .ok_or_else(|| AppError::BadRequest("configuration sans fichier".to_string()))?;
-    let mut updated = service;
-    updated.name = name.clone();
-    crate::configedit::upsert(&path, &updated).map_err(|e| AppError::Internal(e.to_string()))?;
+
+    let existant = {
+        let services = state.service_configs.read().await;
+        services.iter().find(|service| service.name == name).cloned()
+    };
+    let base = existant.unwrap_or_else(|| crate::config::ServiceConfig {
+        name: name.clone(),
+        ..Default::default()
+    });
+    let (updated, nouveau_nom) = merge_patch(&base, &name, patch).map_err(AppError::BadRequest)?;
+    crate::configedit::upsert_renamed(&path, &updated, Some(name.as_str()))
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     reload_config(&state).await?;
-    Ok(Json(json!({ "ok": true, "name": name })))
+    Ok(Json(json!({ "ok": true, "name": nouveau_nom })))
+}
+
+/// Fusionne une requete partielle avec une application existante.
+///
+/// Seuls les champs presents dans la requete changent : un champ absent est
+/// conserve, un champ envoye a `null` est efface. Un nom envoye dans la
+/// requete renomme l'application ; le nom de l'URL reste la reference du
+/// bloc a remplacer.
+fn merge_patch(
+    base: &crate::config::ServiceConfig,
+    name: &str,
+    patch: Map<String, Value>,
+) -> Result<(crate::config::ServiceConfig, String), String> {
+    let mut fusion =
+        serde_json::to_value(base).map_err(|e| format!("configuration illisible: {e}"))?;
+    let objet = fusion
+        .as_object_mut()
+        .ok_or_else(|| "configuration illisible".to_string())?;
+    let mut nouveau_nom = name.to_string();
+    for (cle, valeur) in patch {
+        if cle == "name" {
+            if let Some(renom) = valeur.as_str() {
+                let renomme = renom.trim();
+                if !renomme.is_empty() {
+                    nouveau_nom = renomme.to_string();
+                }
+            }
+            continue;
+        }
+        objet.insert(cle, valeur);
+    }
+    objet.insert("name".to_string(), json!(nouveau_nom));
+    let updated = serde_json::from_value(fusion).map_err(|e| format!("champ invalide: {e}"))?;
+    Ok((updated, nouveau_nom))
 }
 
 async fn delete_service(
@@ -975,12 +1082,16 @@ async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "ok" })))
 }
 
+/// Configuration d'une machine du cluster.
+///
+/// C'est une lecture : elle suit la regle des autres routes de lecture, que
+/// le tableau de bord affiche deja sans jeton. Elle exigeait un jeton, ce
+/// qui rendait le panneau de configuration inutilisable depuis l'interface
+/// pour qui n'en saisit pas un.
 async fn guest_config(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Path((kind, vmid)): Path<(String, u64)>,
 ) -> Result<Json<Value>, AppError> {
-    authorize(&state, &headers).await?;
     let kind = kind.to_lowercase();
     if kind != "qemu" && kind != "lxc" {
         return Err(AppError::BadRequest("unknown guest type".to_string()));
@@ -1090,7 +1201,9 @@ fn token_matches_any(expected: &[String], headers: &HeaderMap) -> bool {
         return true;
     }
     match provided_token(headers) {
-        Some(value) => attendus.iter().any(|token| *token == value),
+        Some(value) => attendus
+            .iter()
+            .any(|token| crate::util::constant_time_eq(token.as_bytes(), value.as_bytes())),
         None => false,
     }
 }
@@ -1216,6 +1329,91 @@ mod tests {
         config.api_tokens = vec!["cle".to_string(), "  ".to_string(), "autre".to_string()];
         let attendus = config.accepted_tokens();
         assert_eq!(attendus, vec!["cle".to_string(), "autre".to_string()]);
+    }
+
+    fn application_avec_secret() -> crate::config::ServiceConfig {
+        crate::config::ServiceConfig {
+            name: "App".to_string(),
+            url: Some("http://app.lan".to_string()),
+            tags: vec!["media".to_string()],
+            auth: Some("user:secret".to_string()),
+            proxmox_guest: Some("lxc-media".to_string()),
+            ha_token: Some("jeton-ha".to_string()),
+            widgets: vec![crate::config::WidgetConfig {
+                label: "Films".to_string(),
+                url: "http://app.lan/api".to_string(),
+                header: Some("X-Api-Key: abc".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn patch(valeur: Value) -> Map<String, Value> {
+        valeur.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn un_champ_absent_est_conserve() {
+        // Le formulaire n'envoie que les champs qu'il affiche : tout le reste
+        // doit survivre a l'enregistrement.
+        let (fusion, nom) = merge_patch(
+            &application_avec_secret(),
+            "App",
+            patch(json!({ "description": "Nouvelle description" })),
+        )
+        .unwrap();
+        assert_eq!(nom, "App");
+        assert_eq!(fusion.description.as_deref(), Some("Nouvelle description"));
+        assert_eq!(fusion.tags, vec!["media".to_string()]);
+        assert_eq!(fusion.auth.as_deref(), Some("user:secret"));
+        assert_eq!(fusion.proxmox_guest.as_deref(), Some("lxc-media"));
+        assert_eq!(fusion.ha_token.as_deref(), Some("jeton-ha"));
+        assert_eq!(fusion.widgets.len(), 1);
+        assert_eq!(fusion.widgets[0].header.as_deref(), Some("X-Api-Key: abc"));
+    }
+
+    #[test]
+    fn un_champ_a_null_est_efface() {
+        let (fusion, _) = merge_patch(
+            &application_avec_secret(),
+            "App",
+            patch(json!({ "url": null, "description": null })),
+        )
+        .unwrap();
+        assert_eq!(fusion.url, None);
+        assert_eq!(fusion.description, None);
+        // Le reste est intact.
+        assert_eq!(fusion.tags, vec!["media".to_string()]);
+        assert_eq!(fusion.widgets.len(), 1);
+    }
+
+    #[test]
+    fn un_nom_envoye_renomme() {
+        let (fusion, nom) = merge_patch(
+            &application_avec_secret(),
+            "App",
+            patch(json!({ "name": "  Nouveau nom  ", "group": "Stockage" })),
+        )
+        .unwrap();
+        assert_eq!(nom, "Nouveau nom");
+        assert_eq!(fusion.name, "Nouveau nom");
+        assert_eq!(fusion.group, "Stockage");
+        // Un nom vide ne renomme pas.
+        let (_, nom) = merge_patch(&application_avec_secret(), "App", patch(json!({ "name": "   " })))
+            .unwrap();
+        assert_eq!(nom, "App");
+    }
+
+    #[test]
+    fn un_champ_invalide_est_refuse() {
+        let erreur = merge_patch(
+            &application_avec_secret(),
+            "App",
+            patch(json!({ "interval_seconds": "bientot" })),
+        )
+        .unwrap_err();
+        assert!(erreur.contains("champ invalide"), "{erreur}");
     }
 
     #[test]

@@ -2,6 +2,82 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.1.0 - 31 decembre 2026
+
+### Corrections critiques
+
+- **Modifier une application ne detruit plus ses reglages.** Le serveur
+  fusionne la requete avec l'application existante : un champ absent est
+  conserve, un champ envoye a `null` est efface. Jusqu'ici, le formulaire
+  envoyait `widgets: []`, `tags: []` et `auth: null` et effacait les
+  widgets, les tags, le jeton Home Assistant et l'hote Proxmox de
+  l'application modifiee. Un nom envoye dans la requete renomme
+  l'application au lieu d'en creer une seconde.
+- **Le formulaire n'affiche plus un instantane fige.** La liste des
+  applications est relue apres chaque enregistrement : modifier deux fois
+  de suite la meme application n'annulait plus la premiere modification.
+- **Le type de sonde `icmp` reste disponible.** L'option manquait dans le
+  formulaire : enregistrer une application sondee en ICMP desactivait sa
+  sonde.
+- **Les icones ne bloquent plus le tableau de bord.** Une application qui
+  ne repond pas gardait la requete ouverte plus de cent secondes et
+  saturait les connexions du navigateur : les vues Incidents, Rapport et
+  Gestion restaient vides. La recherche d'icone est desormais bornee a six
+  secondes, une seule recherche est lancee par application, et un echec est
+  memorise trente minutes au lieu d'etre retente a chaque affichage.
+
+### Securite
+
+- `/api/icon` n'interroge plus que les applications declarees : la route
+  pouvait servir de relais vers n'importe quelle adresse joignable depuis le
+  serveur.
+- Les secrets des widgets (en-tete et authentification) sont expurges de la
+  liste des applications, comme le mot de passe, le jeton Home Assistant et
+  la cle d'API de version.
+- Une URL `https://` placee avant une URL `http://` dans un message
+  d'erreur est desormais masquee : sa chaine de requete (cle d'API, jeton)
+  pouvait apparaitre dans la reponse JSON.
+- Les corps de reponse des sondes et des lectures de version sont bornes a
+  1 Mo et lus sous le delai configure.
+- La comparaison du jeton d'API est faite en temps constant.
+- `GET /api/guests/{kind}/{vmid}/config` devient une lecture libre, comme
+  le journal d'un noeud.
+
+### Corrections
+
+- Le cluster annonce le bon nombre de noeuds : la reponse de Proxmox
+  contient une entree de cluster et une entree par noeud, et l'entree de
+  cluster etait comptee comme un noeud.
+- Le ticket de session Proxmox est mis en cache une heure au lieu d'etre
+  redemande a chaque appel, et il est renouvele une fois quand le cluster
+  le refuse.
+- Une sonde ignoree (delai non ecoule) n'efface plus l'etat mesure
+  precedemment.
+- L'historique de disponibilite survit au rechargement de la configuration.
+- Les commentaires du fichier de configuration sont conserves quand un bloc
+  `[[services]]` est reecrit, et le fichier reste en `0600`.
+- Le journal systeme ne se remplit plus de lignes de debogage : le niveau
+  par defaut est `info`.
+
+### Interface
+
+- Le rafraichissement automatique est programme meme quand le premier
+  chargement echoue.
+- Une erreur de lecture des incidents ou du journal d'un noeud est affichee
+  au lieu d'un etat vide.
+- La touche Echap ne ferme plus le tiroir ouvert derriere la palette.
+- Un tiroir ouvert ne peut plus etre ecrase par la reponse d'un autre.
+- Sur mobile, la liste dense garde la colonne de disponibilite au lieu de
+  masquer toutes les colonnes numeriques.
+- Le bouton de theme suit le theme reellement applique en mode auto.
+- Le selecteur de rafraichissement propose la valeur du serveur.
+- Les libelles du volet de gauche ne sont plus tronques.
+
+### Tests
+
+- 102 tests : fusion du patch, cache negatif des icones, plafond en octets
+  du cache, masquage des URL https, decompte des noeuds du cluster.
+
 ## 1.0.7 - 19 decembre 2026
 
 ### Securite

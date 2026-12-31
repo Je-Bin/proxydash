@@ -109,7 +109,16 @@ pub fn now_ts() -> i64 {
 pub(crate) fn sanitize_error(message: &str) -> String {
     let mut cleaned = String::with_capacity(message.len());
     let mut rest = message;
-    while let Some(position) = rest.find("http://").or_else(|| rest.find("https://")) {
+    // Les deux formes sont cherchees et la plus proche est retenue :
+    // tester "https://" seulement quand "http://" est absent laissait
+    // passer une URL https placee avant une URL http, et donc sa chaine
+    // de requete.
+    while let Some(position) = rest
+        .find("http://")
+        .into_iter()
+        .chain(rest.find("https://"))
+        .min()
+    {
         let (head, tail) = rest.split_at(position);
         cleaned.push_str(head);
         let end = tail
@@ -127,6 +136,43 @@ pub(crate) fn sanitize_error(message: &str) -> String {
     }
     cleaned.push_str(rest);
     cleaned.chars().take(240).collect()
+}
+
+/// Plafond d'octets pour le corps d'une reponse de widget ou de version.
+pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// Lit le corps d'une reponse sous un delai et un plafond d'octets.
+///
+/// Le delai configure ne couvrait que l'envoi de la requete : la lecture du
+/// corps pouvait retenir le tour de supervision bien plus longtemps et
+/// charger une reponse sans limite en memoire. Le corps est lu par morceaux,
+/// comme celui des icones.
+pub(crate) async fn read_body_limited(
+    response: reqwest::Response,
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let read = async {
+        let mut response = response;
+        let mut data: Vec<u8> = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if data.len() + chunk.len() > max_bytes {
+                        return Err("reponse trop volumineuse".to_string());
+                    }
+                    data.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(e) => return Err(sanitize_error(&e.to_string())),
+            }
+        }
+        Ok(String::from_utf8_lossy(&data).to_string())
+    };
+    match tokio::time::timeout(timeout, read).await {
+        Ok(result) => result,
+        Err(_) => Err("timeout".to_string()),
+    }
 }
 
 /// A live value displayed on a tile.
@@ -247,8 +293,19 @@ impl ServiceState {
 
     fn apply_probe(&mut self, outcome: Probe, limit: usize) -> bool {
         // Une sonde ignoree ne dit rien de l'etat du service : elle ne
-        // doit pas compter comme un echec dans la disponibilite.
-        let measured = outcome.status != "none";
+        // doit pas compter comme un echec dans la disponibilite, et elle ne
+        // doit pas non plus effacer un etat deja mesure. Sinon une
+        // application en panne dont la sonde est desactivee passait a
+        // "none" alors que son incident restait ouvert.
+        if outcome.status == "none" {
+            if self.total_count == 0 && self.status == "pending" {
+                // Jamais sondee : l'application est affichee sans
+                // surveillance.
+                self.status = "none".to_string();
+            }
+            return false;
+        }
+        let measured = true;
         let previous = self.status.clone();
         // Le tout premier controle ne compte que si le service est deja
         // tombe : un service qui repond a la premiere sonde ne vient pas
@@ -618,9 +675,9 @@ async fn fetch_widget(
             if !response.status().is_success() {
                 return (None, Some(format!("HTTP {}", response.status().as_u16())));
             }
-            let body = match response.text().await {
+            let body = match read_body_limited(response, timeout, MAX_BODY_BYTES).await {
                 Ok(body) => body,
-                Err(e) => return (None, Some(sanitize_error(&e.to_string()))),
+                Err(e) => return (None, Some(e)),
             };
             match serde_json::from_str::<serde_json::Value>(&body) {
                 Ok(payload) => {
@@ -908,6 +965,10 @@ pub async fn monthly_report(state: &AppState, month: &str) -> Vec<serde_json::Va
 pub fn spawn_monitor(state: AppState) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(3));
+        // Un tour lent ne doit pas declencher une rafale de tours de
+        // sondes : les ticks manques sont abandonnes, comme dans les
+        // autres boucles de l'application.
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
 
@@ -993,7 +1054,7 @@ pub fn spawn_monitor(state: AppState) {
                     .iter()
                     .map(|cfg| (cfg.name.clone(), cfg.proxmox_guest.clone()))
                     .collect();
-                if let Ok(guests) = state.backend().guests().await {
+                if let Ok(guests) = state.guests_cached(Duration::from_secs(30)).await {
                     let mut guard = state.services.write().await;
                     for service in guard.iter_mut() {
                         let target = wanted
@@ -1001,11 +1062,17 @@ pub fn spawn_monitor(state: AppState) {
                             .find(|(name, _)| *name == service.name)
                             .and_then(|(_, guest)| guest.clone());
                         service.guest = target.and_then(|wanted| {
+                            // Seul le nom de la machine est accepte (ou son
+                            // identifiant numerique). Le nom du noeud
+                            // pouvait designer le premier invite de ce
+                            // noeud, et le bouton de redemarrage visait
+                            // alors une autre machine.
+                            let vmid = wanted.trim().parse::<u64>().ok();
                             guests
                                 .iter()
                                 .find(|guest| {
-                                    guest.name.eq_ignore_ascii_case(&wanted)
-                                        || guest.node.eq_ignore_ascii_case(&wanted)
+                                    guest.name.eq_ignore_ascii_case(wanted.trim())
+                                        || vmid.map(|id| guest.vmid == id).unwrap_or(false)
                                 })
                                 .map(|guest| GuestRef {
                                     vmid: guest.vmid,
@@ -1290,6 +1357,20 @@ mod tests {
         let cleaned = sanitize_error("error sending request for url (http://host/api?token=secret)");
         assert!(!cleaned.contains("secret"));
         assert!(cleaned.contains("http://host"));
+    }
+
+    #[test]
+    fn sanitize_error_removes_an_https_url_placed_first() {
+        // La recherche doit retenir la position la plus proche : tester
+        // « http:// » seulement quand « https:// » est absent laissait passer
+        // la chaine de requete de l'URL https.
+        let cleaned = sanitize_error(
+            "erreur (https://host/api?token=secret) puis http://autre/cle=autre",
+        );
+        assert!(!cleaned.contains("secret"));
+        assert!(!cleaned.contains("cle=autre"));
+        assert!(cleaned.contains("https://host/..."));
+        assert!(cleaned.contains("http://autre/..."));
     }
 
     #[test]

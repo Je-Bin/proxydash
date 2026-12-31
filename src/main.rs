@@ -29,8 +29,10 @@ use crate::state::AppState;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
         .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,proxydash=debug")),
+            // Niveau par defaut : info. Le niveau debug noie le journal
+            // systemd (une ligne par tentative d'icone) ; il reste disponible
+            // avec RUST_LOG=debug.
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .with(fmt::layer().with_target(false))
         .init();

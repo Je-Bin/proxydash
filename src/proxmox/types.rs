@@ -50,21 +50,50 @@ impl ClusterStatus {
     /// structure et trouverait une liste de noeuds.
     pub fn from_value(raw: &serde_json::Value) -> Self {
         if let Some(liste) = raw.as_array() {
-            let nom = liste
+            let entree_cluster = liste
                 .iter()
-                .find(|noeud| noeud.get("type").and_then(|v| v.as_str()) == Some("cluster"))
-                .and_then(|noeud| noeud.get("name").and_then(|v| v.as_str()))
+                .find(|entree| entree.get("type").and_then(|v| v.as_str()) == Some("cluster"));
+            let nom = entree_cluster
+                .and_then(|entree| entree.get("name").and_then(|v| v.as_str()))
                 .or_else(|| {
                     liste
                         .iter()
-                        .find_map(|noeud| noeud.get("name").and_then(|v| v.as_str()))
+                        .find_map(|entree| entree.get("name").and_then(|v| v.as_str()))
                 })
                 .map(str::to_string);
+
+            // Le nombre de noeuds est celui qu'annonce le cluster ; a defaut,
+            // seules les entrees de type "node" sont comptees. Compter toutes
+            // les entrees ajoutait la ligne du cluster elle-meme : un cluster
+            // de deux noeuds s'affichait avec trois noeuds.
+            let entrees_noeuds = liste
+                .iter()
+                .filter(|entree| entree.get("type").and_then(|v| v.as_str()) == Some("node"))
+                .count();
+            let noeuds = entree_cluster
+                .and_then(|entree| entree.get("nodes").and_then(|v| v.as_u64()))
+                .or_else(|| {
+                    if entrees_noeuds > 0 {
+                        Some(entrees_noeuds as u64)
+                    } else {
+                        Some(liste.len() as u64)
+                    }
+                });
+
+            // Les versions recentes nomment ce champ "quorate", les anciennes
+            // "quorum".
+            let quorum = entree_cluster
+                .and_then(|entree| entree.get("quorate").or_else(|| entree.get("quorum")))
+                .and_then(|valeur| valeur.as_u64());
+
             return ClusterStatus {
                 name: nom,
+                // La version de cette entree est celle du fichier de
+                // configuration du cluster, pas celle de Proxmox VE : elle
+                // reste lue sur un noeud.
                 version: None,
-                quorum: None,
-                nodes: Some(liste.len() as u64),
+                quorum,
+                nodes: noeuds,
                 clusterid: None,
                 kind: Some("cluster".to_string()),
             };
@@ -458,6 +487,36 @@ mod tests {
         let statut = ClusterStatus::from_value(&brut);
         assert_eq!(statut.name.as_deref(), Some("ProxMox"));
         assert_eq!(statut.nodes, Some(1));
+    }
+
+    #[test]
+    fn un_cluster_compte_ses_noeuds_et_son_quorum() {
+        // Forme renvoyee par Proxmox 9 : une entree de cluster, puis une
+        // entree par noeud.
+        let brut = serde_json::json!([
+            {"quorate": 1, "name": "infra", "version": 4, "type": "cluster",
+             "id": "cluster", "nodes": 2, "cluster-id": "xvoa5b4kht4dkgwsrhgc"},
+            {"id": "node/HP-ProDesk", "online": 1, "type": "node",
+             "name": "HP-ProDesk", "ip": "192.168.1.3", "nodeid": 2},
+            {"id": "node/HP-EliteDesk", "online": 1, "type": "node",
+             "name": "HP-EliteDesk", "ip": "192.168.1.2", "nodeid": 1}
+        ]);
+        let statut = ClusterStatus::from_value(&brut);
+        assert_eq!(statut.name.as_deref(), Some("infra"));
+        assert_eq!(statut.nodes, Some(2), "la ligne du cluster ne compte pas");
+        assert_eq!(statut.quorum, Some(1));
+        assert_eq!(statut.version, None, "la version PVE se lit sur un noeud");
+    }
+
+    #[test]
+    fn un_cluster_sans_entree_de_cluster_compte_les_noeuds() {
+        let brut = serde_json::json!([
+            {"id": "node/A", "type": "node", "name": "A"},
+            {"id": "node/B", "type": "node", "name": "B"},
+            {"id": "node/C", "type": "node", "name": "C"}
+        ]);
+        let statut = ClusterStatus::from_value(&brut);
+        assert_eq!(statut.nodes, Some(3));
     }
 
     #[test]
