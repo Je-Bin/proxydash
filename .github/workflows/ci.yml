@@ -22,3 +22,5 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
+      - name: Tests de l'interface
+        run: node --test tests/

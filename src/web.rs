@@ -8,6 +8,7 @@ use crate::state::AppState;
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_CSS: &str = include_str!("../static/app.css");
 const APP_JS: &str = include_str!("../static/app.js");
+const LIB_JS: &str = include_str!("../static/lib.js");
 const FAVICON: &str = include_str!("../static/favicon.svg");
 const MANIFEST: &str = include_str!("../static/manifest.webmanifest");
 
@@ -18,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/status", get(index))
         .route("/app.css", get(css))
         .route("/app.js", get(js))
+        .route("/lib.js", get(lib))
         .route("/favicon.svg", get(favicon))
         .route("/manifest.webmanifest", get(manifest))
 }
@@ -52,6 +54,18 @@ async fn js() -> Response {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         APP_JS,
+    )
+        .into_response()
+}
+
+/// Les fonctions pures de l'interface, lues aussi par les tests.
+async fn lib() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        LIB_JS,
     )
         .into_response()
 }

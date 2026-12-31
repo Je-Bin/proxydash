@@ -651,6 +651,25 @@ refused with a **401** status code and the body
 expected token goes in the `X-Api-Token` header (an `Authorization: Bearer
 ...` works too).
 
+## Tests of the interface
+
+The pure functions of the interface live in `static/lib.js`: they are read by
+the browser and by the tests, without any dependency to install. The runner is
+the one of node.
+
+~~~bash
+node --test tests/
+~~~
+
+The tests cover the escaping of the values injected in the page, the addresses
+and the colours that are refused, the formats, the availability grid, the
+effective theme, and the payload of the application form -- it must carry the
+fields the form displays and nothing else, or the server would erase the
+widgets, the tags and the authentication of the application being edited.
+
+Two tests watch the structure itself: the pure functions must not be defined
+twice, and the library must be loaded before the main script.
+
 ## Verification of the code
 
 The GitHub workflow `.github/workflows/ci.yml` runs on every push to
