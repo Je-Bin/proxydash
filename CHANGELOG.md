@@ -14,7 +14,9 @@ and the tests both read, and the CI runs them on every push.
   sparkline, the availability grid, the effective theme and the payload of the
   application form.
 - **17 tests** with the runner of node, without any dependency to install:
-  `node --test tests/`. The CI runs them on every push.
+  `node --test tests/*.test.js`. The CI runs them on every push.
+- The tests cover the pure functions. The behaviours that need a DOM are not
+  covered yet.
 - Two tests watch the structure: the pure functions must not be defined twice,
   and the library must be loaded before the main script.
 
