@@ -1303,21 +1303,22 @@
       const response = await apiFetch(
         '/api/guests/' + encodeURIComponent(kind) + '/' + encodeURIComponent(String(vmid)) + '/config',
       );
-      if (response.ok) {
-        const payload = await response.json();
-        const config = payload.config || {};
-        const rows = Object.keys(config)
-          .sort()
-          .map(
-            (key) =>
-              '<tr><td>' + escapeHtml(key) + '</td><td>' +
-              escapeHtml(typeof config[key] === 'object' ? JSON.stringify(config[key]) : config[key]) +
-              '</td></tr>',
-          );
-        configHtml = '<table class="config-table">' + rows.join('') + '</table>';
-      }
+      /* La configuration d'une machine exige le jeton : un refus doit etre
+         explique, sinon le panneau reste vide sans rien dire. */
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(errorMessage(payload, response.status));
+      const config = payload.config || {};
+      const rows = Object.keys(config)
+        .sort()
+        .map(
+          (key) =>
+            '<tr><td>' + escapeHtml(key) + '</td><td>' +
+            escapeHtml(typeof config[key] === 'object' ? JSON.stringify(config[key]) : config[key]) +
+            '</td></tr>',
+        );
+      configHtml = '<table class="config-table">' + rows.join('') + '</table>';
     } catch (err) {
-      configHtml = '<p class="hint">Configuration indisponible: ' + escapeHtml(err.message) + '</p>';
+      configHtml = '<p class="hint">Configuration indisponible : ' + escapeHtml(err.message) + '</p>';
     }
 
     if (token !== state.drawerToken) return;

@@ -2,6 +2,14 @@
 
 Toutes les changements importants de Proxydash sont notes dans ce fichier.
 
+## 1.1.2 - 31 decembre 2026
+
+### Interface
+
+- Le panneau de configuration d'une machine explique un refus : sans jeton
+  d'API, il affichait un panneau vide. Il indique desormais le motif du
+  refus, par exemple « Jeton API requis : renseignez-le dans Parametres ».
+
 ## 1.1.1 - 31 decembre 2026
 
 ### Securite
